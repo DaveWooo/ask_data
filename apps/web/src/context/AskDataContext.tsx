@@ -75,6 +75,7 @@ interface AskDataContextValue {
   syncSemanticYaml: () => Promise<void>;
   exportSemanticYaml: () => Promise<void>;
   importCsvAnalysis: (fileName: string, csvText: string) => Promise<string | null>;
+  addDataSource: (item: { name: string; type: SqlDialect; tables: number; desc: string; protection?: string }) => string;
 }
 
 const AskDataContext = createContext<AskDataContextValue | null>(null);
@@ -1152,6 +1153,36 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const addDataSource = useCallback(
+    (item: { name: string; type: SqlDialect; tables: number; desc: string; protection?: string }) => {
+      const id = `ds_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        dataSources: [
+          {
+            id,
+            name: item.name.trim() || `${item.type.toUpperCase()} 新建数据源`,
+            type: item.type,
+            status: 'connected',
+            protection:
+              item.protection ||
+              (item.type === 'tsql'
+                ? '只读副本 · RCSI · LOCK_TIMEOUT 5000ms · 防整数截断'
+                : item.type === 'mysql'
+                ? '只读连接器 · MAX_EXECUTION_TIME(15000)'
+                : 'Unity Catalog 三级命名空间'),
+            tables: item.tables,
+            desc: item.desc || '通过数据接入向导添加的只读业务数据源',
+          },
+          ...prev.dataSources,
+        ],
+      }));
+      showToast(`已添加数据源「${item.name}」（密码已隔离，不落入浏览器存储）`);
+      return id;
+    },
+    [showToast]
+  );
+
   return (
     <AskDataContext.Provider
       value={{
@@ -1214,6 +1245,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         syncSemanticYaml,
         exportSemanticYaml,
         importCsvAnalysis,
+        addDataSource,
       }}
     >
       {children}

@@ -1,24 +1,69 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
-import { IconArrowUpRight, IconBolt, IconDatabase, IconTable } from '@/components/Icons';
+import {
+  IconArrowUpRight,
+  IconBolt,
+  IconDatabase,
+  IconDoc,
+  IconPlus,
+  IconSearch,
+  IconTable,
+} from '@/components/Icons';
 
 export default function DataSourcesPage() {
   const { state, showToast } = useAskData();
+  const [search, setSearch] = useState('');
+
+  const filtered = useMemo(() => {
+    const kw = search.trim().toLowerCase();
+    if (!kw) return state.dataSources;
+    return state.dataSources.filter(
+      (ds) =>
+        ds.name.toLowerCase().includes(kw) ||
+        ds.type.toLowerCase().includes(kw) ||
+        ds.desc.toLowerCase().includes(kw)
+    );
+  }, [state.dataSources, search]);
 
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="page-title">数据源管理</h1>
-          <p className="page-subtitle">当前接入 SQL Server 2022 与 MySQL 8.0 只读副本，并预留 Databricks Unity Catalog 无缝迁云</p>
+          <h1 className="page-title">数据源</h1>
+          <p className="page-subtitle">在这里查看和管理您的数据源（支持 SQL Server 2022 / MySQL 8.0 / Databricks）</p>
+        </div>
+        <div className="row-wrap">
+          <Link href="/settings/connections" className="btn btn-sm">
+            <IconDoc size={13} />数据接入控制台
+          </Link>
+          <Link href="/settings/datasources/new" className="btn btn-primary btn-sm">
+            <IconPlus size={14} />添加数据源
+          </Link>
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <div className="search-wrap">
+          <span className="search-icon"><IconSearch /></span>
+          <input
+            className="input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="按名称过滤..."
+          />
+        </div>
+        <div className="row-wrap">
+          <Link href="/settings/collections" className="btn btn-sm">
+            查看采集表 <IconArrowUpRight size={13} />
+          </Link>
         </div>
       </div>
 
       <div className="grid-3">
-        {state.dataSources.map((ds) => (
+        {filtered.map((ds) => (
           <div key={ds.id} className="card stack-md">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

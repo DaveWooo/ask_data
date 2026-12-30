@@ -29,10 +29,19 @@ export function getBreadcrumbSegments(pathname: string): BreadcrumbSegment[] {
     return [{ label: 'CRM 增长分析', href: '/' }, { label: '自动化' }];
   }
   if (pathname === '/settings/datasources') {
-    return [{ label: '项目治理', href: '/settings/metrics' }, { label: '数据源与语义' }];
+    return [{ label: '项目治理', href: '/settings/metrics' }, { label: '数据源' }];
+  }
+  if (pathname === '/settings/datasources/new') {
+    return [{ label: '数据源', href: '/settings/datasources' }, { label: '添加数据源' }];
   }
   if (pathname.startsWith('/settings/datasources/')) {
     return [{ label: '数据源', href: '/settings/datasources' }, { label: '表与字段语义配置' }];
+  }
+  if (pathname === '/settings/collections') {
+    return [{ label: '项目治理', href: '/settings/metrics' }, { label: '采集表' }];
+  }
+  if (pathname === '/settings/connections') {
+    return [{ label: '项目治理', href: '/settings/metrics' }, { label: '数据接入 (SQL Server / MySQL)' }];
   }
   if (pathname === '/settings/metrics') {
     return [{ label: '项目治理', href: '/settings/metrics' }, { label: '指标库与逐个开放' }];

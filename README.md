@@ -55,7 +55,15 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.6.0 — FastAPI + SQLGlot Python 后端骨架与 pytest 单元测试落地
+### v0.7.0 — 数据接入（SQL Server / MySQL 连接器）、添加数据源向导与采集表
+- **服务端数据库只读连接器 (`apps/web/src/lib/dbConnector.ts` + `mssql` / `mysql2`)**：
+  - 新增 `POST /api/connectors/test`（连接探测、版本与表清单发现，密码脱敏返回 `******` 且不落浏览器存储）与 `POST /api/connectors/query`（执行前强制通过 `validateReadOnlySql`、表/列白名单与可选 RLS 校验，自动注入 `SET LOCK_TIMEOUT 5000` / `TOP 1000` 或 `MAX_EXECUTION_TIME(15000)` / `LIMIT 1000`）。
+- **三步「添加数据源」向导 (`apps/web/src/app/settings/datasources/new/page.tsx`)**：对照参考截图实现 `1 选择类型（文件 / 数据库 / 大数据）→ 2 配置连接（主机、端口、用户名、密码、DB 与测试连接）→ 3 添加数据表` 完整流程。
+- **数据接入查询台 (`apps/web/src/app/settings/connections/page.tsx`)**：支持切换 **SQL Server 2022 (1433)** / **MySQL 8.0 (3306)** 实时测试连接并执行只读 SQL 查询。
+- **采集表管理 (`apps/web/src/app/settings/collections/page.tsx` + `GET/POST /api/collections`)**：支持采集表 KPI 统计、搜索过滤、登记新采集表与触发增量同步，并在治理侧栏与 `数据源`、`指标库` 互通。
+- **单元测试扩充 (`apps/web/src/__tests__/v7Connectors.test.ts`)**：新增 6 条连接器与采集表用例（共 8 个 Vitest 测试文件、49 条用例）。
+
+### v0.6.0 — FastAPI + SQLGlot Python 后端骨架与 pytest 单元测试落地（commit `64dbc3b`）
 - **后端目录 (`apps/api/`)**：补齐架构蓝图中的 Python 后端工程：
   - `askdata_api/security_gateway.py`：基于真实 **SQLGlot AST** 的四级零信任多方言安全网关（单条只读校验、表/列白名单、括号防 `OR` 绕过 RLS 注入、`tsql` / `mysql` / `databricks` 转译、PII 脱敏与非分析师 DTO 递归剥离 SQL）。
   - `askdata_api/semantic_loader.py`：直接加载共享 `semantic_models/crm/*.yaml` 仓库，支持同义词与 Pre-RAG 角色硬过滤。

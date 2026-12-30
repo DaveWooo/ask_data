@@ -83,11 +83,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="sidebar-scroll">
               <div className="nav-section">
                 <button type="button" className={`nav-item ${pathname.startsWith('/settings/datasources') ? 'active' : ''}`} onClick={() => navGo('/settings/datasources')}>
-                  <span className="nav-item-left"><IconDatabase /><span className="nav-item-label">数据源与语义</span></span>
+                  <span className="nav-item-left"><IconDatabase /><span className="nav-item-label">数据源</span></span>
                 </button>
                 <button type="button" className={`nav-item ${pathname.startsWith('/settings/metrics') ? 'active' : ''}`} onClick={() => navGo('/settings/metrics')}>
                   <span className="nav-item-left"><IconMetrics /><span className="nav-item-label">指标库</span></span>
                   <span className="badge badge-primary tabular-nums" style={{ padding: '1px 6px' }}>{state.metrics.length}</span>
+                </button>
+                <button type="button" className={`nav-item ${pathname === '/settings/collections' ? 'active' : ''}`} onClick={() => navGo('/settings/collections')}>
+                  <span className="nav-item-left"><IconList /><span className="nav-item-label">采集表</span></span>
+                  <span className="badge badge-success" style={{ padding: '1px 6px' }}>同步</span>
+                </button>
+              </div>
+              <div className="nav-section">
+                <button type="button" className={`nav-item ${pathname === '/settings/connections' ? 'active' : ''}`} onClick={() => navGo('/settings/connections')}>
+                  <span className="nav-item-left"><IconBolt /><span className="nav-item-label">数据接入</span></span>
+                  <span className="badge" style={{ padding: '1px 6px' }}>DB</span>
                 </button>
                 <button type="button" className={`nav-item ${pathname === '/settings/models' ? 'active' : ''}`} onClick={() => navGo('/settings/models')}>
                   <span className="nav-item-left"><IconCpu /><span className="nav-item-label">模型组管理</span></span>
