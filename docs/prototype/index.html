@@ -6,16 +6,19 @@
   <title>AskData — CRM 智能数据分析与治理工作台（高保真交互原型 v3）</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
+    html { scrollbar-gutter: stable; overflow-y: scroll; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .soft-shadow { box-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04); }
     .omnibox-shadow { box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04); }
-    .fade-in { animation: fadeIn 0.16s ease-out; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-    .modal-pop { animation: modalPop 0.16s ease-out; }
-    @keyframes modalPop { from { opacity: 0; transform: scale(0.975); } to { opacity: 1; transform: scale(1); } }
+    .fade-in { animation: fadeIn 0.14s ease-out; }
+    @keyframes fadeIn { from { opacity: 0.92; } to { opacity: 1; } }
+    .modal-pop { animation: modalPop 0.14s ease-out; }
+    @keyframes modalPop { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
+    /* Stabilize button/tab transitions so switching states never flickers layout */
+    button { -webkit-tap-highlight-color: transparent; }
   </style>
   <style>
     :root {
@@ -97,7 +100,7 @@
       </header>
 
       <!-- Main Page View Container -->
-      <main id="main-content" class="flex-1 px-4 sm:px-7 py-6 max-w-[1280px] w-full mx-auto min-w-0 fade-in"></main>
+      <main id="main-content" class="flex-1 px-4 sm:px-7 py-6 max-w-[1280px] w-full mx-auto min-w-0"></main>
     </div>
   </div>
 
@@ -1373,12 +1376,12 @@
       return `<div class="space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3"><div class="space-y-1"><h1 class="text-xl font-semibold">技能</h1><p class="text-xs text-[var(--muted-foreground)]">共 ${state.skills.length} 个 CRM 分析技能模板（可在对话输入框用 / 快速激活）</p></div></div>
         <div class="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] grid grid-cols-1 md:grid-cols-12 overflow-hidden min-h-[500px]">
-          <div class="md:col-span-4 border-b md:border-b-0 md:border-r border-[var(--card-border)] p-3 space-y-1 max-h-[560px] overflow-y-auto">
-            ${state.skills.map(sk=>`<button onclick="state.selectedSkillId='${sk.id}';renderMain()" class="w-full text-left p-2.5 rounded-xl transition ${state.selectedSkillId===sk.id?'bg-[var(--content)]':'hover:bg-[var(--content)]/60'}"><div class="text-xs font-semibold flex items-center gap-1.5">${icons.wand}${esc(sk.name)}</div><div class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">${esc(sk.desc)}</div></button>`).join('')}
+          <div data-scroll-key="skills-list" class="md:col-span-4 border-b md:border-b-0 md:border-r border-[var(--card-border)] p-3 space-y-1 max-h-[560px] overflow-y-auto">
+            ${state.skills.map(sk=>`<button onclick="state.selectedSkillId='${sk.id}';renderMain()" class="w-full text-left p-2.5 rounded-xl transition-colors ${state.selectedSkillId===sk.id?'bg-[var(--content)]':'hover:bg-[var(--content)]/60'}"><div class="text-xs font-semibold flex items-center gap-1.5">${icons.wand}${esc(sk.name)}</div><div class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">${esc(sk.desc)}</div></button>`).join('')}
           </div>
-          <div class="md:col-span-8 p-6 flex flex-col justify-center">
+          <div class="md:col-span-8 p-6 flex flex-col justify-start">
             ${sel ? `<div class="space-y-4 max-w-[560px]"><h2 class="text-base font-semibold">${esc(sel.name)}</h2><p class="text-xs text-[var(--muted-foreground)]">${esc(sel.desc)}</p><textarea rows="7" class="w-full rounded-xl border border-[var(--border)] bg-[var(--content)] p-3.5 text-xs leading-relaxed">${esc(sel.prompt)}</textarea><button onclick="showToast('已保存技能指令')" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium">保存指令</button></div>`
-              : `<div class="text-center space-y-2 mx-auto"><div class="w-12 h-12 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto">${icons.wand}</div><div class="text-sm font-semibold">选择一个技能</div><p class="text-xs text-[var(--muted-foreground)]">从左侧选择技能，即可查看并编辑完整指令。</p></div>`}
+              : `<div class="text-center space-y-2 m-auto py-16"><div class="w-12 h-12 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto">${icons.wand}</div><div class="text-sm font-semibold">选择一个技能</div><p class="text-xs text-[var(--muted-foreground)]">从左侧选择技能，即可查看并编辑完整指令。</p></div>`}
           </div>
         </div>
       </div>`;
@@ -1394,12 +1397,12 @@
           <button onclick="state.autoTab='monitor';state.selectedAutoId=null;renderMain()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ${state.autoTab==='monitor'?'bg-[var(--content)] font-medium':'text-[var(--muted-foreground)]'}">${icons.bell}异动监控 ${state.automations.filter(x=>x.kind==='monitor').length}</button>
         </div>
         <div class="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] grid grid-cols-1 md:grid-cols-12 overflow-hidden min-h-[440px]">
-          <div class="md:col-span-4 border-b md:border-b-0 md:border-r border-[var(--card-border)] p-3 space-y-2">
-            ${items.map(it=>`<button onclick="state.selectedAutoId='${it.id}';renderMain()" class="w-full text-left p-3 rounded-xl ${state.selectedAutoId===it.id?'bg-[var(--content)]':'hover:bg-[var(--content)]/60'}"><div class="text-xs font-semibold">${esc(it.name)}</div><div class="text-xs text-[var(--muted-foreground)] mt-1">${esc(it.cron)}</div></button>`).join('')}
+          <div data-scroll-key="autos-list" class="md:col-span-4 border-b md:border-b-0 md:border-r border-[var(--card-border)] p-3 space-y-2 max-h-[520px] overflow-y-auto">
+            ${items.map(it=>`<button onclick="state.selectedAutoId='${it.id}';renderMain()" class="w-full text-left p-3 rounded-xl transition-colors ${state.selectedAutoId===it.id?'bg-[var(--content)]':'hover:bg-[var(--content)]/60'}"><div class="text-xs font-semibold">${esc(it.name)}</div><div class="text-xs text-[var(--muted-foreground)] mt-1">${esc(it.cron)}</div></button>`).join('')}
           </div>
-          <div class="md:col-span-8 p-6 flex flex-col justify-center">
+          <div class="md:col-span-8 p-6 flex flex-col justify-start">
             ${sel ? `<div class="space-y-4 max-w-[540px] text-xs"><div class="flex items-center justify-between"><h2 class="text-base font-semibold">${esc(sel.name)}</h2>${switchBtn(sel.enabled,false,`toggleAuto('${sel.id}')`)}</div><div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5"><div class="p-3 rounded-xl bg-[var(--content)]"><div class="text-[var(--muted-foreground)]">执行频率</div><div class="font-medium mt-1">${esc(sel.cron)}</div></div><div class="p-3 rounded-xl bg-[var(--content)]"><div class="text-[var(--muted-foreground)]">执行身份</div><div class="font-medium mt-1">${esc(sel.identity)}</div></div><div class="p-3 rounded-xl bg-[var(--content)]"><div class="text-[var(--muted-foreground)]">通知范围</div><div class="font-medium mt-1">${esc(sel.target)}</div></div></div><div class="p-3.5 rounded-xl border border-[var(--card-border)]">${esc(sel.desc)}</div><button onclick="showToast('已按 ${esc(sel.identity)} 身份试运行完成')" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">立即触发试运行</button></div>`
-              : `<div class="text-center space-y-2 mx-auto"><div class="w-12 h-12 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto">${icons.clock}</div><div class="text-sm font-semibold">选择或新建一个自动化</div><p class="text-xs text-[var(--muted-foreground)]">在左侧选择一条自动化，查看并编辑它的配置。</p></div>`}
+              : `<div class="text-center space-y-2 m-auto py-16"><div class="w-12 h-12 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto">${icons.clock}</div><div class="text-sm font-semibold">选择或新建一个自动化</div><p class="text-xs text-[var(--muted-foreground)]">在左侧选择一条自动化，查看并编辑它的配置。</p></div>`}
           </div>
         </div>
       </div>`;
@@ -1740,9 +1743,19 @@
     // =========================================================================
     // Actions
     // =========================================================================
+    let lastRenderedPage = null;
     function renderMain() {
+      const pageChanged = lastRenderedPage !== state.activePage;
+      lastRenderedPage = state.activePage;
       renderTopbar(); renderSidebar();
       const mc = document.getElementById('main-content');
+      const savedScrolls = {};
+      if (!pageChanged) {
+        mc.querySelectorAll('[data-scroll-key]').forEach(el => {
+          savedScrolls[el.dataset.scrollKey] = el.scrollTop;
+        });
+      }
+      const winScrollY = window.scrollY;
       const views = {
         welcome: viewWelcome, agents: viewAgents, agent_detail: viewAgentDetail, chat: viewChat,
         dashboard: viewDashboard, canvas: viewCanvas, skills: viewSkills, automations: viewAutomations,
@@ -1750,7 +1763,18 @@
         models: viewModels, members: viewMembers, roles: viewRoles, policies: viewPolicies, policy_detail: viewPolicyDetail
       };
       mc.innerHTML = (views[state.activePage] || viewWelcome)();
-      mc.classList.remove('fade-in'); void mc.offsetWidth; mc.classList.add('fade-in');
+      if (pageChanged) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        mc.classList.remove('fade-in');
+        requestAnimationFrame(() => mc.classList.add('fade-in'));
+      } else {
+        mc.classList.remove('fade-in');
+        Object.entries(savedScrolls).forEach(([k, top]) => {
+          const el = mc.querySelector(`[data-scroll-key="${k}"]`);
+          if (el) el.scrollTop = top;
+        });
+        if (Math.abs(window.scrollY - winScrollY) > 1) window.scrollTo({ top: winScrollY, behavior: 'auto' });
+      }
     }
 
     function setRole(r) {

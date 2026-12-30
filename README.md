@@ -55,7 +55,12 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.8.0 — GitHub Actions CI 自动测试门禁与 GitHub Pages 免费静态自动部署
+### v0.8.1 — 修复 GitHub Pages 静态原型页点击“抖动”问题
+- **消除同页重绘弹跳 (`docs/prototype/index.html`)**：移除 `renderMain()` 中每次点击都执行的同步重排 `void mc.offsetWidth` 与全页 `fade-in` 回放，仅在实际切换页面时触发轻微淡入；将 `@keyframes fadeIn` 改为纯透明度过渡（移除 `translateY(3px)` 垂直位移）。
+- **固定滚动槽与滚动位置**：在 `html` 添加 `scrollbar-gutter: stable; overflow-y: scroll;` 消除滚动条显隐引起的水平位移；为「技能」「自动化」左侧列表添加 `data-scroll-key` 并在同页点击时恢复滚动位置，右侧详情面板改为 `justify-start` 顶部锚定，避免标题随内容长度上下跳动。
+- **回归测试 (`apps/web/src/__tests__/deployWorkflow.test.ts`)**：新增防抖动断言，防止后续改动重新引入强制重排或位移动画（共 9 个 Vitest 测试文件、52 条用例）。
+
+### v0.8.0 — GitHub Actions CI 自动测试门禁与 GitHub Pages 免费静态自动部署（commit `addeba0`）
 - **自动部署工作流 (`.github/workflows/deploy-pages.yml`)**：每次推送 `main` 或发起 PR 自动执行：
   1. `test` 任务：运行 `apps/web` 的 **Vitest**（`pnpm test`）与 **ESLint**（`pnpm run lint`），以及 `apps/api` 的 **pytest**（`pytest -v tests`）。
   2. `build` / `deploy` 任务：测试全部通过后，自动打包静态交互原型（`docs/prototype/index.html` + `404.html` + `.nojekyll`）并发布至 **GitHub Pages**（访问地址：`https://davewooo.github.io/ask_data/`）。

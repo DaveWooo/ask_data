@@ -23,4 +23,15 @@ describe('GitHub Pages deployment workflow', () => {
     const stat = fs.statSync(indexPath);
     expect(stat.size).toBeGreaterThan(10000);
   });
+
+  it('prevents click jitter in docs/prototype/index.html (stable scrollbar, no reflow bounce, preserved list scroll)', () => {
+    const indexPath = path.resolve(process.cwd(), '../../docs/prototype/index.html');
+    const html = fs.readFileSync(indexPath, 'utf8');
+    expect(html).toContain('scrollbar-gutter: stable');
+    expect(html).not.toContain('translateY(3px)');
+    expect(html).not.toContain('void mc.offsetWidth');
+    expect(html).toContain('const pageChanged = lastRenderedPage !== state.activePage');
+    expect(html).toContain('data-scroll-key="skills-list"');
+    expect(html).toContain('data-scroll-key="autos-list"');
+  });
 });
