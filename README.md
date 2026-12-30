@@ -22,25 +22,48 @@
 
 ## Web 工作台源码 (`apps/web`)
 
-已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成与 v3 交互原型对应的全套 17 个页面与 2 个 API Route：
+已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成与 v3 交互原型对应的全套 17 个页面、5 个 API Route 以及四大核心业务引擎（**默认端口 `8086`**）：
 
-- **工作台页面**：`/`（欢迎使用）、`/chat/[id]`（对话问数与 `/results` 工具栏）、`/agents` 与 `/agents/[id]`（6 个完整页签）、`/dashboard`（看板 Copilot 与全部数据表）、`/canvas`（分析师 3 列 DAG 分析画卷）、`/skills`（11 项 CRM 分析技能）、`/automations`（定时任务与异动监控）。
-- **治理与设置页面**：`/settings/datasources` 与 `/settings/datasources/[id]`、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL 与逐个开放开关）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`。
-- **服务端接口**：`POST /api/ask`（角色指标权限校验、`metadata_only` LLM 兼容调用及 SQL DTO 物理剥离）、`POST /api/transpile`（T-SQL / MySQL / Databricks 轻量转译与 RLS 预览）。
+- **工作台页面**：`/`（欢迎使用）、`/chat/[id]`（对话问数与 `/results` 工具栏）、`/agents` 与 `/agents/[id]`（6 个完整页签，含实时评测基准）、`/dashboard`（看板 Copilot 与全部数据表）、`/canvas`（分析师 3 列 DAG 分析画卷）、`/skills`（11 项 CRM 分析技能）、`/automations`（定时任务与异动监控）。
+- **治理与设置页面**：`/settings/datasources` 与 `/settings/datasources/[id]`、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL、逐个开放开关与 GitOps YAML 同步/导出）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`（括号防 `OR` 绕过 RLS 预览）。
+- **核心引擎 (`apps/web/src/lib/`)**：
+  - `securityGateway.ts`：四级零信任多方言 SQL 安全网关（只读防注入、表/列白名单、括号防 `OR` 绕过 RLS、T-SQL 防整数截断、PII 动态脱敏与非分析师 DTO 物理剥离 SQL）。
+  - `semanticLayer.ts`：GitOps 声明式 YAML 语义层加载器、合并器、同义词与 Pre-RAG 角色硬过滤解析器及 YAML 导出器（对接 `semantic_models/crm/*.yaml`）。
+  - `analyticsEngine.ts`：本地确定性沙箱引擎（Shapley/Midpoint Mix-Rate 归因分解、销售漏斗瓶颈检测、OLS 80% 置信区间预测、CSV 上传自动 PII 脱敏与数值统计）。
+  - `evalRunner.ts`：16 项在线 Golden SQL 与红队越权/SQL 泄露回归评测执行器。
+- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`。
 
-### 本地运行
+### 本地运行与单元测试规范
+
+> **工程门禁**：所有新增功能必须补充对应单元测试；每次代码改动提交前必须通过 `pnpm test`、`pnpm run lint` 与 `pnpm run build`。
 
 ```bash
-cp .env.example apps/web/.env.local   # 可选：配置 DeepSeek / OpenAI 兼容环境变量
+cp .env.example apps/web/.env.local   # 默认 PORT=8086，可选配置 DeepSeek / OpenAI 兼容环境变量
 cd apps/web
 pnpm install
-pnpm dev                              # 启动开发服务器 (http://localhost:3000)
-# 或执行生产构建：pnpm run build
+pnpm dev                              # 启动开发服务器（默认端口 8086: http://localhost:8086）
+pnpm test                             # 运行 Vitest 单元测试（每次改动必跑）
+pnpm run lint                         # ESLint 检查
+pnpm run build                        # 生产构建校验
+pnpm start                            # 生产模式启动（默认端口 8086）
 ```
+
+## 功能实现记录（Feature Changelog）
+
+### v0.2.0 — 默认端口 8086、Vitest 单元测试体系与四大核心引擎落地
+- **端口与工程规范**：`apps/web` 的 `dev`/`start` 脚本与 `.env.example` 默认端口统一调整为 **`8086`**；接入 **Vitest 5**（`apps/web/vitest.config.mts`）并要求所有新功能与改动均运行单元测试通过后自动提交 GitHub。
+- **GitOps 声明式语义层 (`semantic_models/crm/*.yaml` + `semanticLayer.ts` + `/api/semantic/sync`)**：新增 `opp_funnel.yaml`、`lead_conversion.yaml`、`customer_lifecycle.yaml`、`glossary.yaml`；新增 5 项二期指标（平均赢单周期、加权商机预测额、有效线索获客成本 CPL、净收入留存率 NDR、客户流失率）与业务同义词词典；指标库页接入 **同步 YAML** 与 **导出 YAML** 真实按钮。
+- **四级零信任多方言安全网关 (`securityGateway.ts` + `/api/transpile` + `/api/ask`)**：支持去注释只读防注入（拦截多语句、DDL/DML、`sys.*`/`information_schema`）、非分析师表白名单（仅 `dws_crm_*`）与敏感列拦截（`impl_cost`、`net_rev` 等）、`WHERE (...) AND <RLS>` 括号防 `OR` 绕过、缺失角色变量 `MEMBER_ROLE_VARIABLES_MISSING` 硬拦截、T-SQL `CAST(... AS FLOAT) / NULLIF` 与 `TOP` 自动改写、手机号/邮箱/人名 PII 脱敏及 DTO 递归物理剥离 SQL。
+- **本地确定性沙箱引擎 (`analyticsEngine.ts` + `/api/analytics/run`)**：落地精确守恒的 Shapley Mix-Rate 归因分解、漏斗瓶颈识别与 P0/P1/P2 行动建议、OLS 线性回归 80% 置信区间预测；升级「导入 CSV 临时分析」弹窗支持真实文件读取、示例线索填充与自动 PII 脱敏入库。
+- **在线红队与回归评测执行器 (`evalRunner.ts` + `/api/eval/run`)**：将智能体「评测基准」页签升级为真实执行 16 项方言转译、RLS 防绕过、注入拦截、DTO 零泄露、PII 脱敏与归因守恒断言。
+- **单元测试套件 (`apps/web/src/__tests__/*.test.ts`)**：覆盖 `securityGateway`、`semanticLayer`、`analyticsEngine` 及全部 5 个 API Route 与端口配置断言。
+
+### v0.1.0 — Next.js 16 Web 工作台基线（commit `c53be73`）
+- 完成 17 个 App Router 页面（工作台 8 页 + 治理设置 9 页）、AskTable v4.2 Vanilla CSS 双主题设计系统、16 个交互弹窗、`localStorage` 状态持久化及基础 `/api/ask`、`/api/transpile` 接口。
 
 ## 四阶段里程碑速览
 
 - **Phase 0（3~5 天）**：完成原型评审（Gate 0，已同步 HTML v3 高保真原型）。
-- **Phase 1（Week 1~2）**：接入 SQL Server 2022/MySQL 只读宽表 + DeepSeek，交付带三层角色与逐指标开关的 Web MVP（`apps/web` 页面原型已就绪）。
+- **Phase 1（Week 1~2）**：接入 SQL Server 2022/MySQL 只读宽表 + DeepSeek，交付带三层角色与逐指标开关的 Web MVP（`apps/web` 页面与四大引擎原型已就绪）。
 - **Phase 2（Week 3~8）**：扩容至 4 张 CRM 宽表与 60+ 指标，上线本地隔离 Python 归因预测沙箱与自动化周/月报（Gate 2：报告自动化 ≥ 80%、Benchmark ≥ 92%）。
 - **Phase 3（Month 3+）**：平滑接入 Databricks 并切换内网私有化大模型。

@@ -1,0 +1,85 @@
+model: opp_funnel
+source_table: dws_crm_opp_funnel_wide
+dialect_bindings:
+  tsql: crm_dw.dbo.dws_crm_opp_funnel_wide
+  mysql: crm_dw.dws_crm_opp_funnel_wide
+  databricks: crm_prod.crm_dw.dws_crm_opp_funnel_wide
+description: "CRM 商机推进与销售漏斗主题宽表，每行代表一个唯一商机（已剔除软删除与测试单）"
+primary_key: opp_id
+default_time_dimension: close_date
+
+dimensions:
+  - name: region_code
+    expr: region_code
+    synonyms: ["大区", "区域", "战区"]
+    security_tag: rls_region
+  - name: stage_code
+    expr: stage_code
+    enum_mapping:
+      "1": "初步接触 (Discovery)"
+      "2": "需求确认 (Qualified)"
+      "3": "方案报价 (Proposal)"
+      "4": "商务谈判 (Negotiation)"
+      "5": "已赢单 (Closed Won)"
+      "6": "已输单 (Closed Lost)"
+
+metrics:
+  - code: opp_win_rate
+    name: "商机赢单率"
+    owner: "林致远"
+    business_definition: "统计期内已赢单商机数 ÷（已赢单 + 已输单商机数），不含进行中与测试商机。"
+    logical_sql: "SELECT FORMAT([close_date], 'yyyy-MM') AS [month], CAST(COUNT(CASE WHEN [stage_code] = '5' THEN 1 END) AS FLOAT) / NULLIF(COUNT(CASE WHEN [stage_code] IN ('5','6') THEN 1 END), 0) * 100 AS [win_rate_pct], COUNT(CASE WHEN [stage_code] IN ('5','6') THEN 1 END) AS [closed_cnt] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [is_test] = 0 GROUP BY FORMAT([close_date], 'yyyy-MM') ORDER BY [month] DESC;"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: false
+
+  - code: opp_avg_acv
+    name: "客单价 (ACV)"
+    owner: "林致远"
+    business_definition: "已赢单商机的年化合同金额平均值，剔除退单与 0 元试用单。"
+    logical_sql: "SELECT [product_line], AVG([annual_contract_value]) / 10000.0 AS [acv_wan] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [stage_code] = '5' GROUP BY [product_line];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: false
+
+  - code: unfollowed_high_intent_cnt
+    name: "14天未跟进高意向商机数"
+    owner: "林致远"
+    business_definition: "评级为 A/B 且处于进行中阶段、距离上次有效跟进超过 14 天的商机数量。"
+    logical_sql: "SELECT [opp_owner_name], COUNT(*) AS [stale_cnt] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [opp_grade] IN ('A','B') AND DATEDIFF(day, [last_followup_date], GETDATE()) > 14 GROUP BY [opp_owner_name];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: true
+
+  - code: sales_gross_margin
+    name: "销售个人毛利率"
+    owner: "林致远"
+    business_definition: "内部成本核算试算口径，尚在财务对账阶段，严禁向业务层开放。"
+    logical_sql: "SELECT [opp_owner_name], CAST((SUM([net_rev]) - SUM([impl_cost])) AS FLOAT) / NULLIF(SUM([net_rev]), 0) * 100 AS [margin_pct] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [stage_code] = '5' GROUP BY [opp_owner_name];"
+    release_defaults:
+      status: draft
+      visible_to_management: false
+      visible_to_execution: false
+
+  - code: avg_sales_cycle_days
+    name: "平均赢单周期（天）"
+    owner: "林致远"
+    business_definition: "已赢单商机从创建日期到实际关单日期的平均自然日天数（Phase 2 扩展指标）。"
+    logical_sql: "SELECT [region_code], AVG(CAST(DATEDIFF(day, [create_date], [close_date]) AS FLOAT)) AS [avg_cycle_days] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [is_test] = 0 AND [stage_code] = '5' GROUP BY [region_code];"
+    release_defaults:
+      status: verified
+      visible_to_management: false
+      visible_to_execution: false
+
+  - code: weighted_pipeline_acv
+    name: "加权商机预测额"
+    owner: "林致远"
+    business_definition: "进行中商机的年化合同金额乘以对应阶段历史赢单概率权重后的预测总金额（万元）。"
+    logical_sql: "SELECT [region_code], SUM([annual_contract_value] * [stage_weight]) / 10000.0 AS [weighted_pipeline_wan] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] WHERE [is_test] = 0 AND [stage_code] IN ('1','2','3','4') GROUP BY [region_code];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: false

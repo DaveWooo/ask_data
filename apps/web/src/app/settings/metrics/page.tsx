@@ -4,10 +4,10 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import { MetricStatusBadge, Switch } from '@/components/Switch';
-import { IconLock, IconPlus, IconRefresh, IconSearch } from '@/components/Icons';
+import { IconDownload, IconLock, IconPlus, IconRefresh, IconSearch } from '@/components/Icons';
 
 export default function MetricsPage() {
-  const { state, toggleMetric, openModal, showToast } = useAskData();
+  const { state, toggleMetric, openModal, syncSemanticYaml, exportSemanticYaml } = useAskData();
   const [search, setSearch] = useState('');
   const [domain, setDomain] = useState('all');
   const [status, setStatus] = useState('all');
@@ -36,8 +36,11 @@ export default function MetricsPage() {
           <p className="page-subtitle">分析师维护全量口径与三方言 SQL；试跑验证通过后，再逐个开启管理层或执行层的查数开关</p>
         </div>
         <div className="row-wrap">
-          <button type="button" className="btn btn-sm" onClick={() => showToast('已与 GitOps YAML 语义仓库完成双向同步')}>
+          <button type="button" className="btn btn-sm" onClick={() => void syncSemanticYaml()}>
             <IconRefresh size={13} />同步 YAML
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void exportSemanticYaml()}>
+            <IconDownload size={13} />导出 YAML
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => openModal({ type: 'create_metric' })}>
             <IconPlus size={13} />新建指标

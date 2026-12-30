@@ -1,0 +1,39 @@
+synonyms:
+  "成交率": opp_win_rate
+  "赢单转化率": opp_win_rate
+  "赢单率": opp_win_rate
+  "客单价": opp_avg_acv
+  "ACV": opp_avg_acv
+  "未跟进": unfollowed_high_intent_cnt
+  "停滞商机": unfollowed_high_intent_cnt
+  "毛利": sales_gross_margin
+  "实施成本": sales_gross_margin
+  "赢单周期": avg_sales_cycle_days
+  "成交周期": avg_sales_cycle_days
+  "加权预测": weighted_pipeline_acv
+  "pipeline": weighted_pipeline_acv
+  "有效线索": valid_lead_rate
+  "MQL": mql_to_sql_rate
+  "渠道ROI": lead_channel_roi
+  "ROI": lead_channel_roi
+  "CPL": channel_cpl
+  "获客成本": channel_cpl
+  "线索成本": channel_cpl
+  "NDR": net_dollar_retention
+  "净留存": net_dollar_retention
+  "续费率": net_dollar_retention
+  "流失率": logo_churn_rate
+  "断约率": logo_churn_rate
+
+enums:
+  stage_code:
+    "1": "初步接触 (Discovery)"
+    "2": "需求确认 (Qualified)"
+    "3": "方案报价 (Proposal)"
+    "4": "商务谈判 (Negotiation)"
+    "5": "已赢单 (Closed Won)"
+    "6": "已输单 (Closed Lost)"
+  region_code:
+    "CN_EAST": "华东大区"
+    "CN_SOUTH": "华南大区"
+    "CN_NORTH": "华北大区"

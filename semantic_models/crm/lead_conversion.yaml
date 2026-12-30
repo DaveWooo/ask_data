@@ -1,0 +1,50 @@
+model: lead_conversion
+source_table: dws_crm_lead_conversion_wide
+dialect_bindings:
+  tsql: crm_dw.dbo.dws_crm_lead_conversion_wide
+  mysql: crm_dw.dws_crm_lead_conversion_wide
+  databricks: crm_prod.crm_dw.dws_crm_lead_conversion_wide
+description: "CRM 线索获取与投放渠道转化主题宽表，每行代表一条线索，支持同期群 Cohort 分析"
+primary_key: lead_id
+default_time_dimension: lead_create_date
+
+metrics:
+  - code: valid_lead_rate
+    name: "有效线索率"
+    owner: "陈思琪"
+    business_definition: "剔除空号、重复手机号与测试记录后，符合 ICP 资质的有效线索占比。"
+    logical_sql: "SELECT [channel_name], CAST(SUM([is_valid_lead]) AS FLOAT) / NULLIF(COUNT([lead_id]), 0) * 100 AS [valid_rate_pct] FROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide] WHERE [is_duplicate] = 0 GROUP BY [channel_name];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: true
+
+  - code: mql_to_sql_rate
+    name: "MQL 转 SQL 转化率"
+    owner: "陈思琪"
+    business_definition: "按线索创建月同期群（Cohort）统计，已转化为合格商机（SQL）的 MQL 占比。"
+    logical_sql: "SELECT [channel_name], CAST(SUM([is_sql]) AS FLOAT) / NULLIF(SUM([is_mql]), 0) * 100 AS [mql_sql_rate] FROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide] WHERE [is_mql] = 1 GROUP BY [channel_name];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: true
+
+  - code: lead_channel_roi
+    name: "线索渠道 ROI"
+    owner: "陈思琪"
+    business_definition: "（渠道归因赢单年化合同额 - 渠道投放成本）÷ 渠道投放成本。"
+    logical_sql: "SELECT [channel_name], CAST((SUM([won_acv]) - SUM([ad_cost])) AS FLOAT) / NULLIF(SUM([ad_cost]), 0) AS [roi] FROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide] GROUP BY [channel_name] ORDER BY [roi] DESC;"
+    release_defaults:
+      status: verified
+      visible_to_management: false
+      visible_to_execution: false
+
+  - code: channel_cpl
+    name: "有效线索获客成本 (CPL)"
+    owner: "陈思琪"
+    business_definition: "渠道广告投放总成本 ÷ 该渠道产出的有效线索数（剔除重复与空号线索）。"
+    logical_sql: "SELECT [channel_name], CAST(SUM([ad_cost]) AS FLOAT) / NULLIF(SUM([is_valid_lead]), 0) AS [cpl_yuan] FROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide] WHERE [is_duplicate] = 0 GROUP BY [channel_name] ORDER BY [cpl_yuan] ASC;"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: false

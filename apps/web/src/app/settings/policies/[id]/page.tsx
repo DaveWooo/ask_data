@@ -21,7 +21,7 @@ export default function PolicyDetailPage({ params }: { params: Promise<{ id: str
 
   const previewWhere =
     policy.effect === 'allow' && policy.rlsField
-      ? `WHERE ${policy.rlsField} ${policy.rlsOp || 'IN'} (${policy.rlsVar === 'region' ? "'CN_EAST'" : "'u_1028'"})`
+      ? `WHERE ([is_test] = 0 OR [stage_code] = '5') AND [${policy.rlsField}] ${policy.rlsOp || 'IN'} (${policy.rlsVar === 'region' ? "'CN_EAST'" : "'u_1028'"})`
       : '-- 当前为拒绝策略或未配置行级过滤';
 
   return (

@@ -72,6 +72,9 @@ interface AskDataContextValue {
   createPolicy: (name: string, effect: 'allow' | 'deny') => string;
   updatePolicy: (id: string, patch: Partial<{ name: string; effect: 'allow' | 'deny'; sources: string[]; rlsField: string; rlsOp: string; rlsVar: string }>) => void;
   togglePolicyMask: (id: string, key: string) => void;
+  syncSemanticYaml: () => Promise<void>;
+  exportSemanticYaml: () => Promise<void>;
+  importCsvAnalysis: (fileName: string, csvText: string) => Promise<string | null>;
 }
 
 const AskDataContext = createContext<AskDataContextValue | null>(null);
@@ -583,14 +586,37 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
 
   const runEval = useCallback(() => {
     setState((prev) => ({ ...prev, evalSummary: { ...prev.evalSummary, running: true } }));
-    setTimeout(() => {
-      setState((prev) => ({
-        ...prev,
-        evalSummary: { ...prev.evalSummary, running: false, lastRun: nowStr() },
-      }));
-      showToast('50 题回归评测完成：EX 94.0%，RLS 100%，SQL 泄露 0 次');
-    }, 650);
-  }, [showToast]);
+    void (async () => {
+      try {
+        const res = await fetch('/api/eval/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ metrics: state.metrics }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.summary && Array.isArray(data.cases)) {
+            setState((prev) => ({
+              ...prev,
+              evalSummary: data.summary,
+              evalCases: data.cases,
+            }));
+            showToast(
+              `${data.summary.total} 项回归与红队评测完成：EX ${data.summary.exAcc}%，RLS ${data.summary.rlsPass}%，SQL 泄露 ${data.summary.sqlLeak} 次`
+            );
+            return;
+          }
+        }
+        throw new Error('eval api failed');
+      } catch {
+        setState((prev) => ({
+          ...prev,
+          evalSummary: { ...prev.evalSummary, running: false, lastRun: nowStr() },
+        }));
+        showToast('评测接口暂不可用，请检查服务状态');
+      }
+    })();
+  }, [state.metrics, showToast]);
 
   const toggleFeedbackStatus = useCallback((id: string) => {
     setState((prev) => ({
@@ -1007,6 +1033,125 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const syncSemanticYaml = useCallback(async () => {
+    try {
+      const res = await fetch('/api/semantic/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ existingMetrics: state.metrics }),
+      });
+      if (!res.ok) throw new Error('sync failed');
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.metrics)) {
+        setState((prev) => ({ ...prev, metrics: data.metrics }));
+        showToast(`YAML 语义仓库同步完成：新增 ${data.addedCount} 项，共 ${data.totalCount} 项指标`);
+        return;
+      }
+      throw new Error('invalid payload');
+    } catch {
+      showToast('YAML 同步失败，请检查服务端日志');
+    }
+  }, [state.metrics, showToast]);
+
+  const exportSemanticYaml = useCallback(async () => {
+    try {
+      const res = await fetch('/api/semantic/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ existingMetrics: state.metrics }),
+      });
+      if (!res.ok) throw new Error('export failed');
+      const data = await res.json();
+      if (!data.yamlText) throw new Error('empty yaml');
+      const blob = new Blob([data.yamlText], { type: 'text/yaml;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'askdata_crm_metrics.yaml';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已导出 askdata_crm_metrics.yaml');
+    } catch {
+      showToast('导出 YAML 失败');
+    }
+  }, [state.metrics, showToast]);
+
+  const importCsvAnalysis = useCallback(
+    async (fileName: string, csvText: string): Promise<string | null> => {
+      try {
+        const res = await fetch('/api/analytics/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operator: 'csv', csvText }),
+        });
+        if (!res.ok) throw new Error('csv api failed');
+        const data = await res.json();
+        const result = data.result as {
+          rowCount: number;
+          piiMaskedColumns: string[];
+          numericSummaries: Array<{ column: string; sum: number; mean: number; min: number; max: number }>;
+        };
+        const tableId = `st_csv_${Date.now()}`;
+        const chatId = `c_csv_${Date.now()}`;
+        const maskedInfo =
+          result.piiMaskedColumns.length > 0
+            ? `自动脱敏字段：${result.piiMaskedColumns.join('、')}`
+            : '未检测到明文敏感字段';
+        const statsInfo =
+          result.numericSummaries.length > 0
+            ? result.numericSummaries
+                .map((s) => `${s.column}（合计 ${s.sum} / 均值 ${s.mean} / 区间 ${s.min}~${s.max}）`)
+                .join('；')
+            : '无数值统计列';
+
+        setState((prev) => ({
+          ...prev,
+          savedTables: [
+            {
+              id: tableId,
+              name: fileName,
+              source: 'CSV 临时分析（已脱敏）',
+              agent: 'CRM 漏斗分析专家',
+              rows: result.rowCount,
+              owner: ROLE_META[prev.role].userName,
+              schedule: '手动上传',
+              status: 'normal',
+              versions: [{ v: 'v1', time: nowStr(), rows: result.rowCount, note: maskedInfo }],
+            },
+            ...prev.savedTables,
+          ],
+          chats: [
+            {
+              id: chatId,
+              title: `CSV 脱敏分析：${fileName.slice(0, 16)}`,
+              question: `导入并脱敏分析 ${fileName}（共 ${result.rowCount} 行）`,
+              metricCode: 'channel_cpl',
+              latency: '0.24s',
+              chart: 'roi',
+              savedTableId: tableId,
+              addedToDash: false,
+              summary: `已完成本地 CSV 解析与 PII 自动掩码脱敏（共 ${result.rowCount} 行，0 原始明文出域）。${maskedInfo}。数值汇总：${statsInfo}。`,
+              feedback: null,
+              thinkMode: 'fast',
+              traceSteps: [
+                { name: 'CSV 本地解析与结构识别', ms: '18ms', detail: `共解析 ${result.rowCount} 行记录` },
+                { name: 'PII 动态掩码脱敏', ms: '12ms', detail: maskedInfo },
+                { name: '沙箱统计汇总', ms: '9ms', detail: statsInfo },
+              ],
+            },
+            ...prev.chats,
+          ],
+        }));
+        showToast(`已完成「${fileName}」导入并自动脱敏 ${result.piiMaskedColumns.length} 个敏感列`);
+        return chatId;
+      } catch {
+        showToast('CSV 导入脱敏分析失败，请检查文件内容格式');
+        return null;
+      }
+    },
+    [showToast]
+  );
+
   return (
     <AskDataContext.Provider
       value={{
@@ -1066,6 +1211,9 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         createPolicy,
         updatePolicy,
         togglePolicyMask,
+        syncSemanticYaml,
+        exportSemanticYaml,
+        importCsvAnalysis,
       }}
     >
       {children}

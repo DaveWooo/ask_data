@@ -1,0 +1,30 @@
+model: customer_lifecycle
+source_table: dws_crm_customer_lifecycle_wide
+dialect_bindings:
+  tsql: crm_dw.dbo.dws_crm_customer_lifecycle_wide
+  mysql: crm_dw.dws_crm_customer_lifecycle_wide
+  databricks: crm_prod.crm_dw.dws_crm_customer_lifecycle_wide
+description: "CRM 客户生命周期与续约留存宽表（Phase 2 扩展模型），粒度为客户 × 月度"
+primary_key: customer_month_id
+default_time_dimension: stat_month
+
+metrics:
+  - code: net_dollar_retention
+    name: "净收入留存率 (NDR)"
+    owner: "林致远"
+    business_definition: "统计期存量客户群（含续约、增购并扣除降级与流失）的年度经常性收入 ÷ 上年同期基数 ARR。"
+    logical_sql: "SELECT [region_code], CAST(SUM([current_arr]) AS FLOAT) / NULLIF(SUM([base_arr]), 0) * 100 AS [ndr_pct] FROM [crm_dw].[dbo].[dws_crm_customer_lifecycle_wide] WHERE [is_cohort_base] = 1 GROUP BY [region_code];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: false
+
+  - code: logo_churn_rate
+    name: "客户流失率"
+    owner: "林致远"
+    business_definition: "统计期内到期未续约客户数 ÷ 应续约客户总数（待运营签字确认后开放）。"
+    logical_sql: "SELECT [region_code], CAST(SUM([is_churned]) AS FLOAT) / NULLIF(SUM([is_due_renewal]), 0) * 100 AS [churn_rate_pct] FROM [crm_dw].[dbo].[dws_crm_customer_lifecycle_wide] GROUP BY [region_code];"
+    release_defaults:
+      status: verified
+      visible_to_management: false
+      visible_to_execution: false

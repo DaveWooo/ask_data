@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import type { Role, ThinkMode, AuditLogStep } from '@/types/askdata';
+import { INITIAL_STATE } from '@/data/seed';
+import type { AuditLogStep, Role, ThinkMode } from '@/types/askdata';
+import { stripSensitiveDtoForRole } from '@/lib/securityGateway';
+import { loadSemanticRepository, resolveMetricForQuestion } from '@/lib/semanticLayer';
+import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsEngine';
 
 interface AskRequestBody {
   question?: string;
@@ -28,19 +32,35 @@ function buildDeterministicSummary(metricCode: string, metricName: string, role:
   switch (metricCode) {
     case 'lead_channel_roi':
       return `${scopePrefix}近 30 天「${metricName}」行业峰会（4.2x）与老客转介绍（3.8x）表现最佳；信息流投放 ROI 仅 0.6x（CPL ¥980），低于盈亏平衡线，建议将 20% 低效预算转移至峰会与转介绍激励。`;
+    case 'channel_cpl':
+      return `${scopePrefix}近 30 天「${metricName}」平均为 ¥496，老客转介绍最低（¥180），信息流投放最高（¥980）。`;
     case 'valid_lead_rate':
       return `${scopePrefix}「${metricName}」整体为 68.4%，环比提升 2.1 个百分点；已自动剔除空号、重复手机号与测试记录。`;
     case 'mql_to_sql_rate':
       return `${scopePrefix}「${metricName}」按创建月同期群口径统计为 34.8%，行业峰会渠道最高（46.2%），信息流渠道最低（19.5%）。`;
     case 'opp_avg_acv':
       return `${scopePrefix}「${metricName}」为 18.6 万元，环比微升 3.2%，大客户线贡献主要客单价拉动。`;
+    case 'avg_sales_cycle_days':
+      return `${scopePrefix}「${metricName}」为 46.5 天，环比拉长 3.8 天，主要耗时集中在商务谈判阶段。`;
+    case 'weighted_pipeline_acv': {
+      const fc = forecastPipelineRevenue();
+      const next4 = fc.forecasts[fc.forecasts.length - 1];
+      return `${scopePrefix}当前「${metricName}」稳健上行，未来 4 周 OLS 基准预测达到 ${next4.point} 万元（80% 置信区间 ${next4.lower}~${next4.upper} 万元）。`;
+    }
+    case 'net_dollar_retention':
+      return `${scopePrefix}存量客户「${metricName}」为 114.2%，老客增购有效抵消了中小客户降级波动。`;
+    case 'logo_churn_rate':
+      return `${scopePrefix}到期客户「${metricName}」为 6.8%，主要集中于入职 6 个月内未完成关键激活的客户群。`;
     case 'unfollowed_high_intent_cnt':
       return `${scopePrefix}当前共有 18 单 A/B 级高意向商机超过 14 天未有效跟进，其中商务谈判阶段占 11 单，建议优先督办。`;
     case 'sales_gross_margin':
       return `${scopePrefix}内部财务核算试算结果显示实施成本分摊存在较大团队差异（仅数据分析师调试可见，严禁向业务层泄露 SQL 与成本字段）。`;
     case 'opp_win_rate':
-    default:
-      return `${scopePrefix}11 月「${metricName}」为 28.4%，环比下降 4.2 个百分点（10 月为 32.6%），关单总量 142 单（赢单 40 单 / 输单 102 单）。主要拖累来自信息流投放线索转化下滑（-2.1 pt）与直销二部商务谈判停滞（-1.3 pt）。`;
+    default: {
+      const attr = decomposeMetricChange();
+      const top = attr.drivers[0];
+      return `${scopePrefix}「${metricName}」由基准期 ${attr.rateAPct}% 变动至本期 ${attr.rateBPct}%（${attr.totalDeltaPt.toFixed(1)} pt）。经本地 Shapley Mix-Rate 沙箱分解，最大拖累项为「${top.segment}」（贡献 ${top.contributionPt.toFixed(2)} pt，其中结构占比效应 ${top.mixEffectPt.toFixed(2)} pt / 自身转化率效应 ${top.rateEffectPt.toFixed(2)} pt）。`;
+    }
   }
 }
 
@@ -50,17 +70,41 @@ export async function POST(req: Request) {
     const question = (body.question || '').trim();
     const role: Role = body.role === 'execution' || body.role === 'management' ? body.role : 'analyst';
     const thinkMode: ThinkMode = body.thinkMode === 'deep' ? 'deep' : 'fast';
-    const metricCode = body.metricCode || 'opp_win_rate';
-    const metricName = body.metricName || '商机赢单率';
-    const metricOpen = role === 'analyst' ? true : Boolean(body.metricOpen);
     const skill = body.skill || null;
+
+    let synonyms: Record<string, string> = {};
+    let catalog = INITIAL_STATE.metrics;
+    try {
+      const repo = loadSemanticRepository();
+      synonyms = repo.synonyms;
+      const existingCodes = new Set(catalog.map((m) => m.code));
+      catalog = [...catalog, ...repo.metrics.filter((m) => !existingCodes.has(m.code))];
+    } catch {
+      // Graceful fallback to seed metrics if YAML directory unavailable
+    }
+
+    const resolved = resolveMetricForQuestion(
+      question || body.metricName || body.metricCode || '',
+      catalog,
+      role,
+      synonyms
+    );
+
+    const metricCode = body.metricCode || resolved.metric?.code || 'opp_win_rate';
+    const metricName = body.metricName || resolved.metric?.name || '商机赢单率';
+    const metricOpen =
+      role === 'analyst'
+        ? true
+        : typeof body.metricOpen === 'boolean'
+        ? body.metricOpen
+        : resolved.isAuthorized;
 
     if (!metricOpen && role !== 'analyst') {
       const traceSteps: AuditLogStep[] = [
         {
           name: '前置权限拦截',
           ms: '18ms',
-          detail: `指标「${metricName}」(${metricCode}) 当前未对${ROLE_SCOPE[role]}开放`,
+          detail: `指标「${metricName}」当前未对${ROLE_SCOPE[role]}开放`,
         },
         {
           name: '策略与脱敏校验',
@@ -68,18 +112,22 @@ export async function POST(req: Request) {
           detail: '已阻断数据库执行与底层 SQL 返回（零泄露）',
         },
       ];
-      return NextResponse.json({
-        blocked: true,
-        latency: '0.18s',
-        summary: `当前角色（${ROLE_SCOPE[role]}）无权查询指标「${metricName}」。该指标尚处于草稿/待验证阶段或未向本角色开放，请联系数据分析师在「指标库」中核验并单独授权。`,
-        traceSteps,
-      });
+      return NextResponse.json(
+        stripSensitiveDtoForRole(
+          {
+            blocked: true,
+            latency: '0.18s',
+            summary: `当前角色（${ROLE_SCOPE[role]}）无权查询指标「${metricName}」。该指标尚处于草稿/待验证阶段或未向本角色开放，请联系数据分析师在「指标库」中核验并单独授权。`,
+            traceSteps,
+          },
+          role
+        )
+      );
     }
 
     let summary = buildDeterministicSummary(metricCode, metricName, role);
     let llmUsed = false;
 
-    // Optional OpenAI-compatible LLM call (strict metadata_only: zero raw DB rows leave the server)
     const baseUrl = process.env.LLM_BASE_URL;
     const apiKey = process.env.LLM_API_KEY;
     const model = process.env.LLM_CHAT_MODEL || process.env.LLM_MODEL || 'deepseek-chat';
@@ -127,9 +175,9 @@ export async function POST(req: Request) {
 
     const traceSteps: AuditLogStep[] = [
       {
-        name: '语义与指标检索',
+        name: '语义与同义词检索',
         ms: thinkMode === 'deep' ? '220ms' : '140ms',
-        detail: `命中指标「${metricName}」${skill ? ` · 挂载技能 ${skill}` : ''}`,
+        detail: `命中指标「${metricName}」${resolved.matchedTerm ? `（同义词：${resolved.matchedTerm}）` : ''}${skill ? ` · 挂载技能 ${skill}` : ''}`,
       },
       {
         name: '策略与行级过滤',
@@ -140,11 +188,11 @@ export async function POST(req: Request) {
             : `强制注入 ${ROLE_SCOPE[role]}，DTO 物理剥离 SQL 与表名`,
       },
       {
-        name: '只读执行与总结',
+        name: '本地沙箱计算与总结',
         ms: thinkMode === 'deep' ? '1420ms' : '790ms',
         detail: llmUsed
           ? `已调用 ${model}（metadata_only，0 客户明细行出域）`
-          : '返回脱敏聚合 JSON（本地确定性引擎，0 客户明细行出域）',
+          : 'Shapley/OLS 本地确定性引擎（0 客户明细行出域）',
       },
     ];
 
@@ -153,14 +201,17 @@ export async function POST(req: Request) {
       latency: thinkMode === 'deep' ? '1.68s' : '0.97s',
       summary,
       traceSteps,
+      matchedMetricCode: metricCode,
+      sql: resolved.metric?.sqls?.tsql,
+      sourceTable: resolved.metric?.domain,
+      debugMeta: {
+        metricCode,
+        model: llmUsed ? model : 'deterministic-sandbox',
+        privacyMode: 'metadata_only',
+      },
     };
 
-    // Physically strip internal metadata for non-analyst roles
-    if (role === 'analyst') {
-      payload.debugMeta = { metricCode, model: llmUsed ? model : 'deterministic-mock', privacyMode: 'metadata_only' };
-    }
-
-    return NextResponse.json(payload);
+    return NextResponse.json(stripSensitiveDtoForRole(payload, role));
   } catch {
     return NextResponse.json({ error: '无效的问数请求参数' }, { status: 400 });
   }

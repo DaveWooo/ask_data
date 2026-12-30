@@ -42,6 +42,7 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
     toggleShareLink,
     fillMemberVar,
     addCanvasNode,
+    importCsvAnalysis,
   } = useAskData();
 
   const [nameInput, setNameInput] = useState(() => (modal.type === 'create_policy' ? '华南管理层-只读' : ''));
@@ -466,14 +467,59 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
 
         {modal.type === 'import_excel' && (
           <>
-            {header('导入 Excel / CSV 临时分析', '单文件默认不超过 10MB，分析过程遵循零客户明文出域规范')}
-            <div className="card card-dashed" style={{ textAlign: 'center', padding: '28px 16px' }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>拖拽 .xlsx / .xls / .csv 文件至此处</div>
-              <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 4 }}>MVP 演示模式下可点击下方按钮挂载模拟线索表</div>
+            {header('导入 CSV 临时分析（自动 PII 脱敏）', '单文件建议不超过 10MB，手机号/邮箱/联系人自动掩码，零原始明文出域')}
+            <div className="stack-sm">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  style={{ fontSize: 12 }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setNameInput(file.name);
+                    void file.text().then((txt) => setExtraInput(txt));
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setNameInput('crm_leads_sample.csv');
+                    setExtraInput(
+                      'lead_id,contact_name,contact_phone,contact_email,channel_name,ad_cost\nL1001,王建国,13812345678,wangjg@acme.cn,行业峰会,420\nL1002,李晨,13987654321,lichen@beta.cn,信息流投放,980\nL1003,陈思琪,13711223344,chensq@gamma.cn,老客转介绍,180'
+                    );
+                  }}
+                >
+                  填充示例线索 CSV
+                </button>
+              </div>
+              <textarea
+                className="textarea mono"
+                rows={5}
+                value={extraInput}
+                onChange={(e) => setExtraInput(e.target.value)}
+                placeholder="lead_id,contact_phone,contact_email,channel_name,ad_cost&#10;L1001,13812345678,user@corp.com,行业峰会,420"
+              />
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn" onClick={closeModal}>取消</button>
-              <button type="button" className="btn btn-primary" onClick={() => { showToast('已挂载临时分析表（100 行模拟数据）'); closeModal(); }}>挂载模拟表</button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  const text = extraInput.trim();
+                  if (!text) {
+                    showToast('请先选择 CSV 文件或点击「填充示例线索 CSV」');
+                    return;
+                  }
+                  const cid = await importCsvAnalysis(nameInput || 'uploaded_leads.csv', text);
+                  closeModal();
+                  if (cid) router.push(`/chat/${cid}`);
+                }}
+              >
+                导入并脱敏分析
+              </button>
             </div>
           </>
         )}
