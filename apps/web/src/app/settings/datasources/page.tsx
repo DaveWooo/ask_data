@@ -48,13 +48,23 @@ export default function DataSourcesPage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() =>
-                  showToast(
-                    ds.status === 'connected'
-                      ? `${ds.name} 只读连通性探测成功（延迟 28ms）`
-                      : 'Databricks SQL Warehouse 处于 Phase 3 预留状态，可一键复用 YAML 指标'
-                  )
-                }
+                onClick={() => {
+                  void fetch('/api/datasources/probe', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      id: ds.id,
+                      name: ds.name,
+                      type: ds.type,
+                      status: ds.status,
+                    }),
+                  })
+                    .then((r) => r.json())
+                    .then((res: { message?: string }) => {
+                      showToast(res.message || `${ds.name} 探测完成`);
+                    })
+                    .catch(() => showToast('数据源探测接口暂不可用'));
+                }}
               >
                 <IconBolt size={13} />探测连接
               </button>

@@ -76,6 +76,33 @@ function DashboardContent() {
     setCopilotInput('');
   };
 
+  const handleExportReport = async (format: 'markdown' | 'html') => {
+    try {
+      const res = await fetch('/api/reports/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          template: state.reportTemplate,
+          format,
+          role: state.role,
+        }),
+      });
+      if (!res.ok) throw new Error('export failed');
+      const data = await res.json();
+      const report = data.report as { fileName: string; mimeType: string; content: string; title: string };
+      const blob = new Blob([report.content], { type: report.mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = report.fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`已导出「${report.title}」（${format === 'markdown' ? 'Markdown' : '可打印 HTML / PDF'}）`);
+    } catch {
+      showToast('报告导出失败，请稍后重试');
+    }
+  };
+
   const kpis =
     state.reportTemplate === 'funnel'
       ? [
@@ -99,6 +126,12 @@ function DashboardContent() {
           <p className="page-subtitle">对话式就地修改看板、提炼分析技能并管理所有定时刷新数据表</p>
         </div>
         <div className="row-wrap">
+          <button type="button" className="btn btn-sm" onClick={() => void handleExportReport('markdown')}>
+            <IconDownload size={13} />导出 MD 报告
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void handleExportReport('html')}>
+            <IconDownload size={13} />导出 HTML / PDF
+          </button>
           <button type="button" className="btn btn-sm" onClick={extractDashboardSkill}>
             <IconWand size={13} />提炼技能
           </button>

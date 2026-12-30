@@ -107,8 +107,9 @@ describe('package.json config & API routes', () => {
     );
     const postJson = (await postRes.json()) as { ok: boolean; addedCount: number; yamlText: string };
     expect(postRes.status).toBe(200);
-    expect(postJson.addedCount).toBe(5);
+    expect(postJson.addedCount).toBe(8);
     expect(postJson.yamlText).toContain('net_dollar_retention');
+    expect(postJson.yamlText).toContain('avg_first_response_hours');
   });
 
   it('POST /api/analytics/run runs attribution, funnel, forecast, and csv operators', async () => {

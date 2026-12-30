@@ -28,10 +28,13 @@
 - **治理与设置页面**：`/settings/datasources` 与 `/settings/datasources/[id]`、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL、逐个开放开关与 GitOps YAML 同步/导出）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`（括号防 `OR` 绕过 RLS 预览）。
 - **核心引擎 (`apps/web/src/lib/`)**：
   - `securityGateway.ts`：四级零信任多方言 SQL 安全网关（只读防注入、表/列白名单、括号防 `OR` 绕过 RLS、T-SQL 防整数截断、PII 动态脱敏与非分析师 DTO 物理剥离 SQL）。
-  - `semanticLayer.ts`：GitOps 声明式 YAML 语义层加载器、合并器、同义词与 Pre-RAG 角色硬过滤解析器及 YAML 导出器（对接 `semantic_models/crm/*.yaml`）。
+  - `semanticLayer.ts`：GitOps 声明式 YAML 语义层加载器、合并器、同义词与 Pre-RAG 角色硬过滤解析器及 YAML 导出器（对接 `semantic_models/crm/*.yaml`，覆盖全部 4 张 CRM 主题宽表）。
   - `analyticsEngine.ts`：本地确定性沙箱引擎（Shapley/Midpoint Mix-Rate 归因分解、销售漏斗瓶颈检测、OLS 80% 置信区间预测、CSV 上传自动 PII 脱敏与数值统计）。
   - `evalRunner.ts`：16 项在线 Golden SQL 与红队越权/SQL 泄露回归评测执行器。
-- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`。
+  - `reportExporter.ts`：自动化经营周/月报导出引擎（Markdown 与可打印 HTML/PDF，严格绑定沙箱聚合 JSON、零客户明文与零 SQL 泄露）。
+  - `modelGateway.ts`：模型端点 URL/协议校验与兼容性探活器（支持 `OpenAI`/`Anthropic` 与 `metadata_only`/`intranet_isolated` 模式识别）。
+  - `datasourceAdapter.ts`：多引擎只读数据源适配器规范与干跑探活器（SQL Server 2022 `RCSI`/`LOCK_TIMEOUT`、MySQL `MAX_EXECUTION_TIME`、Databricks Unity Catalog）。
+- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`、`POST /api/reports/export`、`POST /api/models/probe`、`POST /api/datasources/probe`。
 
 ### 本地运行与单元测试规范
 
@@ -50,7 +53,14 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.2.0 — 默认端口 8086、Vitest 单元测试体系与四大核心引擎落地
+### v0.3.0 — 补齐第四张主题宽表、自动报告导出引擎与模型/数据源探活适配器
+- **第四张 Phase 2 主题宽表 (`semantic_models/crm/sales_activity.yaml`)**：补齐 `dws_crm_sales_activity_wide`，新增线索平均首响时长、高意向商机跟进覆盖率、商机阶段推进率 3 项指标，并在 `glossary.yaml` 补齐同义词；消除 `semanticLayer.ts` 的 3 条 Turbopack 动态 `fs` trace 构建警告。
+- **自动经营报告导出引擎 (`reportExporter.ts` + `POST /api/reports/export`)**：支持一键生成结构化 **Markdown** 与可打印 **HTML / PDF** 经营周/月报，在「数据看板」页顶部接入 **导出 MD 报告** 与 **导出 HTML / PDF** 按钮。
+- **模型网关探活器 (`modelGateway.ts` + `POST /api/models/probe`)**：实现 Endpoint URL 合法性校验、协议路径检查（`/chat/completions` / `/messages`）与内网隔离模式识别，并接入「模型组管理」页 **探测** 按钮。
+- **多引擎只读数据源适配器 (`datasourceAdapter.ts` + `POST /api/datasources/probe`)**：封装 SQL Server 2022、MySQL 8.0、Databricks 只读安全参数规范与 SQL 干跑探活校验，并接入「数据源管理」页 **探测连接** 按钮。
+- **单元测试扩充 (`apps/web/src/__tests__/v3Engines.test.ts`)**：新增报告导出、模型探活与数据源适配器单元测试，并同步更新 `semanticLayer.test.ts` 与 `apiRoutes.test.ts` 断言（共 5 个测试文件、32 条用例）。
+
+### v0.2.0 — 默认端口 8086、Vitest 单元测试体系与四大核心引擎落地（commit `ffe03d4`）
 - **端口与工程规范**：`apps/web` 的 `dev`/`start` 脚本与 `.env.example` 默认端口统一调整为 **`8086`**；接入 **Vitest 5**（`apps/web/vitest.config.mts`）并要求所有新功能与改动均运行单元测试通过后自动提交 GitHub。
 - **GitOps 声明式语义层 (`semantic_models/crm/*.yaml` + `semanticLayer.ts` + `/api/semantic/sync`)**：新增 `opp_funnel.yaml`、`lead_conversion.yaml`、`customer_lifecycle.yaml`、`glossary.yaml`；新增 5 项二期指标（平均赢单周期、加权商机预测额、有效线索获客成本 CPL、净收入留存率 NDR、客户流失率）与业务同义词词典；指标库页接入 **同步 YAML** 与 **导出 YAML** 真实按钮。
 - **四级零信任多方言安全网关 (`securityGateway.ts` + `/api/transpile` + `/api/ask`)**：支持去注释只读防注入（拦截多语句、DDL/DML、`sys.*`/`information_schema`）、非分析师表白名单（仅 `dws_crm_*`）与敏感列拦截（`impl_cost`、`net_rev` 等）、`WHERE (...) AND <RLS>` 括号防 `OR` 绕过、缺失角色变量 `MEMBER_ROLE_VARIABLES_MISSING` 硬拦截、T-SQL `CAST(... AS FLOAT) / NULLIF` 与 `TOP` 自动改写、手机号/邮箱/人名 PII 脱敏及 DTO 递归物理剥离 SQL。

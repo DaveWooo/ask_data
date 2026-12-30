@@ -56,7 +56,7 @@ export function resolveSemanticDir(customDir?: string): string {
 export function loadSemanticRepository(customDir?: string): SemanticRepository {
   const dir = resolveSemanticDir(customDir);
   const files = fs
-    .readdirSync(dir)
+    .readdirSync(/*turbopackIgnore: true*/ dir)
     .filter((f) => /\.ya?ml$/i.test(f))
     .sort();
 
@@ -66,7 +66,7 @@ export function loadSemanticRepository(customDir?: string): SemanticRepository {
   let enums: Record<string, Record<string, string>> = {};
 
   for (const file of files) {
-    const raw = fs.readFileSync(path.join(dir, file), 'utf8');
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, file), 'utf8');
     const parsed = YAML.parse(raw) as Partial<YamlModelFile & YamlGlossaryFile>;
 
     if (file === 'glossary.yaml' || file === 'glossary.yml') {

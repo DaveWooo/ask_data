@@ -1,0 +1,40 @@
+model: sales_activity
+source_table: dws_crm_sales_activity_wide
+dialect_bindings:
+  tsql: crm_dw.dbo.dws_crm_sales_activity_wide
+  mysql: crm_dw.dws_crm_sales_activity_wide
+  databricks: crm_prod.crm_dw.dws_crm_sales_activity_wide
+description: "CRM 销售跟进行为与督办宽表（Phase 2 第四张主题宽表），粒度为销售 × 日 × 商机"
+primary_key: activity_day_opp_id
+default_time_dimension: activity_date
+
+metrics:
+  - code: avg_first_response_hours
+    name: "线索平均首响时长（小时）"
+    owner: "林致远"
+    business_definition: "新分配有效线索从分配时间到销售首次有效触达的平均小时数。"
+    logical_sql: "SELECT [team_name], AVG(CAST([first_response_hours] AS FLOAT)) AS [avg_first_resp_h] FROM [crm_dw].[dbo].[dws_crm_sales_activity_wide] WHERE [is_valid_lead] = 1 GROUP BY [team_name];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: true
+
+  - code: followup_coverage_rate
+    name: "高意向商机跟进覆盖率"
+    owner: "林致远"
+    business_definition: "近 14 天内有过有效跟进记录的 A/B 级进行中商机占比。"
+    logical_sql: "SELECT [team_name], CAST(SUM([is_followed_14d]) AS FLOAT) / NULLIF(COUNT([opp_id]), 0) * 100 AS [coverage_pct] FROM [crm_dw].[dbo].[dws_crm_sales_activity_wide] WHERE [opp_grade] IN ('A','B') GROUP BY [team_name];"
+    release_defaults:
+      status: published
+      visible_to_management: true
+      visible_to_execution: true
+
+  - code: stage_advance_rate
+    name: "商机阶段推进率"
+    owner: "陈思琪"
+    business_definition: "统计期内从当前阶段成功推进至下一阶段的商机占比（待销售管理复核）。"
+    logical_sql: "SELECT [team_name], CAST(SUM([is_stage_advanced]) AS FLOAT) / NULLIF(COUNT([opp_id]), 0) * 100 AS [advance_rate_pct] FROM [crm_dw].[dbo].[dws_crm_sales_activity_wide] GROUP BY [team_name];"
+    release_defaults:
+      status: verified
+      visible_to_management: false
+      visible_to_execution: false

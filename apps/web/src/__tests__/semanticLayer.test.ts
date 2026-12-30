@@ -14,10 +14,12 @@ describe('semanticLayer', () => {
     expect(repo.models).toContain('opp_funnel');
     expect(repo.models).toContain('lead_conversion');
     expect(repo.models).toContain('customer_lifecycle');
-    expect(repo.metrics.length).toBeGreaterThanOrEqual(12);
+    expect(repo.models).toContain('sales_activity');
+    expect(repo.metrics.length).toBeGreaterThanOrEqual(15);
     expect(repo.synonyms['成交率']).toBe('opp_win_rate');
     expect(repo.synonyms['获客成本']).toBe('channel_cpl');
     expect(repo.synonyms['NDR']).toBe('net_dollar_retention');
+    expect(repo.synonyms['首响']).toBe('avg_first_response_hours');
 
     const cycleMetric = repo.metrics.find((m) => m.code === 'avg_sales_cycle_days');
     expect(cycleMetric).toBeDefined();
@@ -31,8 +33,8 @@ describe('semanticLayer', () => {
       m.code === 'opp_win_rate' ? { ...m, execOpen: true } : m
     );
     const merged = mergeYamlWithCatalog(customizedExisting, repo.metrics);
-    expect(merged.addedCount).toBe(5);
-    expect(merged.totalCount).toBe(INITIAL_STATE.metrics.length + 5);
+    expect(merged.addedCount).toBe(8);
+    expect(merged.totalCount).toBe(INITIAL_STATE.metrics.length + 8);
 
     const winRate = merged.metrics.find((m) => m.code === 'opp_win_rate');
     expect(winRate?.execOpen).toBe(true);

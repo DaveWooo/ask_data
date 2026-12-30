@@ -24,6 +24,10 @@ synonyms:
   "续费率": net_dollar_retention
   "流失率": logo_churn_rate
   "断约率": logo_churn_rate
+  "首响": avg_first_response_hours
+  "响应时长": avg_first_response_hours
+  "跟进覆盖率": followup_coverage_rate
+  "阶段推进率": stage_advance_rate
 
 enums:
   stage_code:

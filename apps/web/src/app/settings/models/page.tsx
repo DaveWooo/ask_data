@@ -96,7 +96,23 @@ export default function ModelsPage() {
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => showToast(`模型 ${m.id} 连通性探测通过（TTFT 420ms，兼容 OpenAI 协议）`)}
+                        onClick={() => {
+                          void fetch('/api/models/probe', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              modelId: m.id,
+                              protocol: active.protocol,
+                              baseUrl: active.baseUrl,
+                              privacyMode: active.privacy,
+                            }),
+                          })
+                            .then((r) => r.json())
+                            .then((res: { message?: string }) => {
+                              showToast(res.message || `模型 ${m.id} 探测完成`);
+                            })
+                            .catch(() => showToast('模型探测接口暂不可用'));
+                        }}
                       >
                         <IconBolt size={13} />探测
                       </button>
