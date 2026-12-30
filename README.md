@@ -55,7 +55,14 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.7.0 — 数据接入（SQL Server / MySQL 连接器）、添加数据源向导与采集表
+### v0.8.0 — GitHub Actions CI 自动测试门禁与 GitHub Pages 免费静态自动部署
+- **自动部署工作流 (`.github/workflows/deploy-pages.yml`)**：每次推送 `main` 或发起 PR 自动执行：
+  1. `test` 任务：运行 `apps/web` 的 **Vitest**（`pnpm test`）与 **ESLint**（`pnpm run lint`），以及 `apps/api` 的 **pytest**（`pytest -v tests`）。
+  2. `build` / `deploy` 任务：测试全部通过后，自动打包静态交互原型（`docs/prototype/index.html` + `404.html` + `.nojekyll`）并发布至 **GitHub Pages**（访问地址：`https://davewooo.github.io/ask_data/`）。
+- **静态托管与全栈说明**：GitHub Pages 仅托管纯静态页面（无法运行 Node.js API Route 与 `mssql`/`mysql2` 实时数据库直连）；完整 `apps/web` 工作台请在本地或服务器上以默认端口 **`8086`** 运行。
+- **单元测试扩充 (`apps/web/src/__tests__/deployWorkflow.test.ts`)**：验证 workflow 触发分支、测试门禁及静态入口文件存在性（共 9 个 Vitest 测试文件、51 条用例）。
+
+### v0.7.0 — 数据接入（SQL Server / MySQL 连接器）、添加数据源向导与采集表（commit `a0aea5f`）
 - **服务端数据库只读连接器 (`apps/web/src/lib/dbConnector.ts` + `mssql` / `mysql2`)**：
   - 新增 `POST /api/connectors/test`（连接探测、版本与表清单发现，密码脱敏返回 `******` 且不落浏览器存储）与 `POST /api/connectors/query`（执行前强制通过 `validateReadOnlySql`、表/列白名单与可选 RLS 校验，自动注入 `SET LOCK_TIMEOUT 5000` / `TOP 1000` 或 `MAX_EXECUTION_TIME(15000)` / `LIMIT 1000`）。
 - **三步「添加数据源」向导 (`apps/web/src/app/settings/datasources/new/page.tsx`)**：对照参考截图实现 `1 选择类型（文件 / 数据库 / 大数据）→ 2 配置连接（主机、端口、用户名、密码、DB 与测试连接）→ 3 添加数据表` 完整流程。
