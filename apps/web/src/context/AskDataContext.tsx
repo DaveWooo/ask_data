@@ -1,0 +1,1080 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { INITIAL_STATE, ROLE_META } from '@/data/seed';
+import type {
+  AskDataState,
+  ChatTurn,
+  FieldMeta,
+  ModalPayload,
+  PersonaVariant,
+  Role,
+  SqlDialect,
+  ThinkMode,
+} from '@/types/askdata';
+
+const STORAGE_KEY = 'askdata_web_state_v1';
+
+interface AskDataContextValue {
+  state: AskDataState;
+  toast: string | null;
+  modal: ModalPayload | null;
+  showToast: (msg: string) => void;
+  openModal: (modal: ModalPayload) => void;
+  closeModal: () => void;
+  setRole: (role: Role) => void;
+  toggleTheme: () => void;
+  resetDemo: () => void;
+  setThinkMode: (mode: ThinkMode) => void;
+  setSelectedDialect: (d: SqlDialect) => void;
+  createChat: (question: string, skill?: string | null) => Promise<string>;
+  rateChat: (chatId: string, val: 'up' | 'down', comment?: string) => void;
+  saveChatToTable: (chatId: string) => string | null;
+  addChatToDashboard: (chatId: string) => void;
+  toggleShareLink: (key: string) => boolean;
+  setDashboardRefreshFreq: (f: 'hourly' | 'daily' | 'weekly') => void;
+  setReportTemplate: (t: 'funnel' | 'roi') => void;
+  sendDashboardCopilot: (text: string) => void;
+  extractDashboardSkill: () => void;
+  refreshSavedTable: (id: string) => void;
+  addCanvasNode: (kind: 'data' | 'python' | 'chart', title: string) => string;
+  cloneCanvas: () => void;
+  createAgent: (key: PersonaVariant | 'blank', name: string, desc: string) => string;
+  toggleAgentCap: (agentId: string, cap: 'python' | 'chart' | 'clarify' | 'zeroRow') => void;
+  bindSkillToAgent: (agentId: string, skillId: string) => void;
+  updateAgentSources: (agentId: string, dsIds: string[]) => void;
+  updateAgentText: (agentId: string, field: 'domainKnowledge' | 'preference', val: string) => void;
+  saveDoc: (docId: string, content: string) => void;
+  addDoc: () => string;
+  runEval: () => void;
+  toggleFeedbackStatus: (id: string) => void;
+  updateSkillPrompt: (id: string, prompt: string) => void;
+  createSkill: (name: string, desc: string) => string;
+  toggleAutomation: (id: string) => void;
+  createAutomation: (name: string, cron: string, kind: 'schedule' | 'monitor') => string;
+  toggleFieldAiIndex: (tableName: string, idx: number) => void;
+  setFieldMask: (tableName: string, idx: number, mask: FieldMeta['mask']) => void;
+  updateFieldRemark: (tableName: string, idx: number, remark: string) => void;
+  toggleFieldHidden: (tableName: string, idx: number) => void;
+  optimizeTableRemark: (tableName: string) => void;
+  toggleMetric: (id: string, target: 'mgmt' | 'exec') => void;
+  verifyMetric: (id: string) => void;
+  updateMetricDef: (id: string, def: string) => void;
+  updateMetricSql: (id: string, dialect: SqlDialect, sql: string) => void;
+  createMetric: (name: string, code: string, domain: string) => string;
+  setDefaultModelGroup: (id: string) => void;
+  toggleModelEnabled: (groupId: string, modelId: string) => void;
+  updateModelRoute: (groupId: string, slot: 'fast' | 'omni' | 'agent', modelId: string) => void;
+  updateModelOption: (groupId: string, modelId: string, patch: { ctx?: number; reasoningContent?: boolean }) => void;
+  createModelGroup: (name: string, protocol: 'OpenAI' | 'Anthropic', baseUrl: string) => string;
+  fillMemberVar: (memberId: string, value: string) => void;
+  createRole: (name: string) => void;
+  createPolicy: (name: string, effect: 'allow' | 'deny') => string;
+  updatePolicy: (id: string, patch: Partial<{ name: string; effect: 'allow' | 'deny'; sources: string[]; rlsField: string; rlsOp: string; rlsVar: string }>) => void;
+  togglePolicyMask: (id: string, key: string) => void;
+}
+
+const AskDataContext = createContext<AskDataContextValue | null>(null);
+
+function nowStr() {
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `2026-12-30 ${hh}:${mm}`;
+}
+
+export function AskDataProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AskDataState>(INITIAL_STATE);
+  const [hydrated, setHydrated] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [modal, setModal] = useState<ModalPayload | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<AskDataState>;
+          setState((prev) => ({ ...prev, ...parsed }));
+        }
+      } catch {
+        // Ignore storage errors
+      } finally {
+        setHydrated(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [state, hydrated]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', state.theme);
+  }, [state.theme]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const openModal = useCallback((m: ModalPayload) => setModal(m), []);
+  const closeModal = useCallback(() => setModal(null), []);
+
+  const setRole = useCallback(
+    (role: Role) => {
+      setState((prev) => ({ ...prev, role }));
+      showToast(`已切换体验角色为「${ROLE_META[role].label}」`);
+    },
+    [showToast]
+  );
+
+  const toggleTheme = useCallback(() => {
+    setState((prev) => ({ ...prev, theme: prev.theme === 'light' ? 'dark' : 'light' }));
+  }, []);
+
+  const resetDemo = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    setState(INITIAL_STATE);
+    showToast('已重置演示数据');
+  }, [showToast]);
+
+  const setThinkMode = useCallback((thinkMode: ThinkMode) => setState((p) => ({ ...p, thinkMode })), []);
+  const setSelectedDialect = useCallback((selectedDialect: SqlDialect) => setState((p) => ({ ...p, selectedDialect })), []);
+
+  const createChat = useCallback(
+    async (question: string, skill?: string | null): Promise<string> => {
+      const q = question.trim() || '华东大区上月商机赢单率环比变化如何？';
+      const id = `c_${Date.now()}`;
+      const matchedMetric = state.metrics.find((m) =>
+        q.includes('毛利')
+          ? m.code === 'sales_gross_margin'
+          : q.includes('ROI') || q.includes('渠道')
+          ? m.code === 'lead_channel_roi'
+          : q.includes('有效线索')
+          ? m.code === 'valid_lead_rate'
+          : q.includes('MQL')
+          ? m.code === 'mql_to_sql_rate'
+          : q.includes('客单')
+          ? m.code === 'opp_avg_acv'
+          : q.includes('未跟进') || q.includes('停滞')
+          ? m.code === 'unfollowed_high_intent_cnt'
+          : m.code === 'opp_win_rate'
+      ) || state.metrics[0];
+
+      let summary = '已基于当前角色 RLS 权限与统一语义口径完成统计分析（0 客户明细行出域）。';
+      let blocked = false;
+      let latency = state.thinkMode === 'deep' ? '2.14s' : '1.12s';
+      let traceSteps = [
+        { name: '语义与指标检索', ms: '160ms', detail: `命中指标「${matchedMetric.name}」` },
+        {
+          name: '策略与行级过滤',
+          ms: '40ms',
+          detail: state.role === 'analyst' ? '分析师全量调试模式（可见 SQL）' : `强制注入 ${ROLE_META[state.role].varHint}，物理剥离 SQL`,
+        },
+        { name: '本地只读执行', ms: '780ms', detail: '仅输出脱敏聚合 JSON，零客户明细行出域' },
+      ];
+
+      try {
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question: q,
+            role: state.role,
+            thinkMode: state.thinkMode,
+            metricCode: matchedMetric.code,
+            metricName: matchedMetric.name,
+            metricOpen:
+              state.role === 'analyst' ||
+              (matchedMetric.status === 'published' && (state.role === 'management' ? matchedMetric.mgmtOpen : matchedMetric.execOpen)),
+            skill: skill || null,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          blocked = !!data.blocked;
+          if (data.summary) summary = data.summary;
+          if (data.latency) latency = data.latency;
+          if (Array.isArray(data.traceSteps)) traceSteps = data.traceSteps;
+        }
+      } catch {
+        // Offline graceful fallback
+        blocked =
+          state.role !== 'analyst' &&
+          !(matchedMetric.status === 'published' && (state.role === 'management' ? matchedMetric.mgmtOpen : matchedMetric.execOpen));
+      }
+
+      const newTurn: ChatTurn = {
+        id,
+        title: q.slice(0, 18),
+        question: q,
+        metricCode: matchedMetric.code,
+        latency,
+        chart: blocked ? 'blocked' : matchedMetric.code === 'lead_channel_roi' ? 'roi' : 'win_rate',
+        savedTableId: null,
+        addedToDash: false,
+        summary,
+        feedback: null,
+        skillUsed: skill || null,
+        thinkMode: state.thinkMode,
+        traceSteps,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        chats: [newTurn, ...prev.chats],
+        auditLogs: [
+          {
+            id: `al_${Date.now()}`,
+            time: nowStr(),
+            user: ROLE_META[prev.role].userName,
+            role: ROLE_META[prev.role].varHint,
+            question: q,
+            status: blocked ? 'blocked' : 'success',
+            latency,
+            steps: traceSteps,
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+      return id;
+    },
+    [state.metrics, state.role, state.thinkMode]
+  );
+
+  const rateChat = useCallback(
+    (chatId: string, val: 'up' | 'down', comment?: string) => {
+      setState((prev) => {
+        const chat = prev.chats.find((c) => c.id === chatId);
+        if (!chat) return prev;
+        return {
+          ...prev,
+          chats: prev.chats.map((c) => (c.id === chatId ? { ...c, feedback: val } : c)),
+          feedbacks: [
+            {
+              id: `fb_${Date.now()}`,
+              type: val,
+              status: 'open',
+              user: ROLE_META[prev.role].userName,
+              time: nowStr(),
+              question: chat.question,
+              comment: comment?.trim() || (val === 'up' ? '结果准确有用' : '口径存在疑问，请协助核查'),
+              hint: val === 'up' ? '正向样本，可收录为 Golden SQL' : '建议核查「指标定义」与「表和字段备注」',
+            },
+            ...prev.feedbacks,
+          ],
+        };
+      });
+      showToast(val === 'up' ? '已记录正向反馈，进入 Golden SQL 候选池' : '纠偏已实时同步至智能体「用户反馈」队列');
+    },
+    [showToast]
+  );
+
+  const saveChatToTable = useCallback(
+    (chatId: string): string | null => {
+      let createdId: string | null = null;
+      setState((prev) => {
+        const chat = prev.chats.find((c) => c.id === chatId);
+        if (!chat) return prev;
+        if (chat.savedTableId) {
+          createdId = chat.savedTableId;
+          return prev;
+        }
+        const tid = `st_${Date.now()}`;
+        createdId = tid;
+        return {
+          ...prev,
+          chats: prev.chats.map((c) => (c.id === chatId ? { ...c, savedTableId: tid } : c)),
+          savedTables: [
+            {
+              id: tid,
+              name: chat.title,
+              source: 'SQL Server 2022',
+              agent: 'CRM 漏斗分析专家',
+              rows: 6,
+              owner: ROLE_META[prev.role].userName,
+              schedule: '手动刷新',
+              status: 'normal',
+              versions: [{ v: 'v1', time: nowStr(), rows: 6, note: '从对话保存到 Tables' }],
+            },
+            ...prev.savedTables,
+          ],
+        };
+      });
+      showToast('已保存到 Tables，可在「数据看板 → 全部数据表」管理定时刷新');
+      return createdId;
+    },
+    [showToast]
+  );
+
+  const addChatToDashboard = useCallback(
+    (chatId: string) => {
+      setState((prev) => {
+        const chat = prev.chats.find((c) => c.id === chatId);
+        if (!chat || chat.addedToDash) return prev;
+        return {
+          ...prev,
+          chats: prev.chats.map((c) => (c.id === chatId ? { ...c, addedToDash: true } : c)),
+          dashboardWidgets: [
+            {
+              id: `w_${Date.now()}`,
+              title: chat.title,
+              subtitle: '从对话问数加入',
+              kind: chat.chart === 'roi' ? 'roi' : 'waterfall',
+              tableId: chat.savedTableId || 'st_1',
+            },
+            ...prev.dashboardWidgets,
+          ],
+        };
+      });
+      showToast('已将该结果卡片加入数据看板');
+    },
+    [showToast]
+  );
+
+  const toggleShareLink = useCallback(
+    (key: string) => {
+      let nextVal = false;
+      setState((prev) => {
+        nextVal = !prev.publicShareLinks[key];
+        return { ...prev, publicShareLinks: { ...prev.publicShareLinks, [key]: nextVal } };
+      });
+      showToast(nextVal ? '已启用只读公开链接' : '已关闭公开链接，原链接立即失效');
+      return nextVal;
+    },
+    [showToast]
+  );
+
+  const setDashboardRefreshFreq = useCallback(
+    (dashboardRefreshFreq: 'hourly' | 'daily' | 'weekly') => {
+      setState((p) => ({ ...p, dashboardRefreshFreq }));
+      showToast(`已将看板定时刷新设置为：${dashboardRefreshFreq === 'hourly' ? '每小时' : dashboardRefreshFreq === 'daily' ? '每天' : '每周'}`);
+    },
+    [showToast]
+  );
+
+  const setReportTemplate = useCallback((reportTemplate: 'funnel' | 'roi') => setState((p) => ({ ...p, reportTemplate })), []);
+
+  const sendDashboardCopilot = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setState((prev) => {
+      const addRoi = /ROI|渠道/i.test(trimmed);
+      return {
+        ...prev,
+        dashboardWidgets: addRoi
+          ? [
+              {
+                id: `w_${Date.now()}`,
+                title: '各渠道线索 ROI 对比（对话新增）',
+                subtitle: '由看板 Copilot 就地新增',
+                kind: 'roi',
+                tableId: 'st_2',
+              },
+              ...prev.dashboardWidgets,
+            ]
+          : prev.dashboardWidgets,
+        dashboardCopilotMsgs: [
+          ...prev.dashboardCopilotMsgs,
+          { from: 'user', text: trimmed },
+          {
+            from: 'ai',
+            text: addRoi
+              ? '已在看板顶部就地新增「各渠道线索 ROI 对比」卡片，未重排原有布局。'
+              : '已收到修改指令并完成校验，数据继续按当前数据角色过滤。',
+          },
+        ],
+      };
+    });
+  }, []);
+
+  const extractDashboardSkill = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      skills: [
+        {
+          id: `sk_${Date.now()}`,
+          name: 'CRM 经营看板复盘技能',
+          tag: '对话和看板',
+          updated: '刚刚',
+          desc: '从当前看板提炼的漏斗归因与渠道 ROI 指标组合方法',
+          prompt: '按当前看板组件布局生成复盘结论，同事使用时自动按其自身权限重查。',
+        },
+        ...prev.skills,
+      ],
+    }));
+    showToast('已将当前看板沉淀为新技能「CRM 经营看板复盘技能」');
+  }, [showToast]);
+
+  const refreshSavedTable = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        savedTables: prev.savedTables.map((t) => {
+          if (t.id !== id) return t;
+          const nv = `v${t.versions.length + 1}`;
+          return {
+            ...t,
+            versions: [{ v: nv, time: nowStr(), rows: t.rows, note: `按 ${t.owner} 权限刷新成功` }, ...t.versions],
+          };
+        }),
+      }));
+      showToast('数据表已按执行用户权限刷新并生成新版本');
+    },
+    [showToast]
+  );
+
+  const addCanvasNode = useCallback(
+    (kind: 'data' | 'python' | 'chart', title: string): string => {
+      const id = `n_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        canvasNodes: [
+          ...prev.canvasNodes,
+          {
+            id,
+            kind,
+            title: title || (kind === 'python' ? '敏感性压力测试节点' : kind === 'data' ? '新增查询节点' : '新增图表节点'),
+            meta: kind === 'python' ? 'Python 沙箱 · 新增' : kind === 'data' ? 'SQL Server 2022 · 新增' : '图表节点 · 新增',
+            col: kind === 'data' ? 0 : kind === 'python' ? 1 : 2,
+            sql: {
+              tsql: "SELECT TOP 100 [region_code], COUNT(*) AS [cnt] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] GROUP BY [region_code];",
+              mysql: "SELECT `region_code`, COUNT(*) AS `cnt` FROM `crm_dw`.`dws_crm_opp_funnel_wide` GROUP BY `region_code` LIMIT 100;",
+              databricks: "SELECT `region_code`, COUNT(*) AS `cnt` FROM `crm_prod`.`crm_dw`.`dws_crm_opp_funnel_wide` GROUP BY `region_code` LIMIT 100;",
+            },
+            py: '# 模拟赢单率提升 +2pt 对季度关单额的拉动\nsensitivity_check(win_rate_delta=0.02)',
+            cols: ['dimension', 'value', 'impact'],
+            rows: [['+2.0 pt', '+112 万元', '季度达标率升至 103%']],
+            log: `[${nowStr()}] 新节点已创建，等待运行`,
+          },
+        ],
+      }));
+      showToast(`已在画卷新增节点「${title}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const cloneCanvas = useCallback(() => {
+    setState((prev) => ({ ...prev, canvasName: `${prev.canvasName}（副本）` }));
+    showToast('已克隆画卷副本用于假设对比');
+  }, [showToast]);
+
+  const createAgent = useCallback(
+    (key: PersonaVariant | 'blank', name: string, desc: string): string => {
+      const id = `a_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        agents: [
+          {
+            id,
+            name,
+            avatar: key === 'blank' ? 'exec' : key,
+            desc,
+            owner: ROLE_META[prev.role].userName,
+            updated: '刚刚',
+            scopeLabel: '仅数据分析师',
+            isMine: true,
+            sources: [],
+            capabilities: { python: true, chart: true, clarify: true, zeroRow: true },
+            skills: ['sk_attr', 'sk_period', 'sk_report'],
+            domainKnowledge: '',
+            preference: '',
+          },
+          ...prev.agents,
+        ],
+      }));
+      showToast(`已创建数据智能体「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const toggleAgentCap = useCallback(
+    (agentId: string, cap: 'python' | 'chart' | 'clarify' | 'zeroRow') => {
+      if (cap === 'zeroRow') {
+        showToast('公网 MVP 期强制锁定零客户明细出域保护');
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId ? { ...a, capabilities: { ...a.capabilities, [cap]: !a.capabilities[cap] } } : a
+        ),
+      }));
+    },
+    [showToast]
+  );
+
+  const bindSkillToAgent = useCallback(
+    (agentId: string, skillId: string) => {
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId && !a.skills.includes(skillId) ? { ...a, skills: [...a.skills, skillId] } : a
+        ),
+      }));
+      showToast('已挂载分析技能');
+    },
+    [showToast]
+  );
+
+  const updateAgentSources = useCallback(
+    (agentId: string, dsIds: string[]) => {
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId
+            ? { ...a, sources: dsIds.map((id) => prev.dataSources.find((d) => d.id === id)?.name || id) }
+            : a
+        ),
+      }));
+      showToast('已更新智能体数据源绑定');
+    },
+    [showToast]
+  );
+
+  const updateAgentText = useCallback((agentId: string, field: 'domainKnowledge' | 'preference', val: string) => {
+    setState((prev) => ({
+      ...prev,
+      agents: prev.agents.map((a) => (a.id === agentId ? { ...a, [field]: val } : a)),
+    }));
+  }, []);
+
+  const saveDoc = useCallback(
+    (docId: string, content: string) => {
+      setState((prev) => ({
+        ...prev,
+        docs: prev.docs.map((d) => (d.id === docId ? { ...d, content, updated: nowStr() } : d)),
+      }));
+      showToast('已保存业务文档并重建 Semantic Embedding');
+    },
+    [showToast]
+  );
+
+  const addDoc = useCallback((): string => {
+    const id = `d_${Date.now()}`;
+    setState((prev) => ({
+      ...prev,
+      docs: [
+        {
+          id,
+          title: `新建业务口径文档_${prev.docs.length + 1}.md`,
+          updated: nowStr(),
+          content: '# 业务规则说明\n在此填写数据库结构之外的术语定义、枚举映射与排除条件。',
+        },
+        ...prev.docs,
+      ],
+    }));
+    return id;
+  }, []);
+
+  const runEval = useCallback(() => {
+    setState((prev) => ({ ...prev, evalSummary: { ...prev.evalSummary, running: true } }));
+    setTimeout(() => {
+      setState((prev) => ({
+        ...prev,
+        evalSummary: { ...prev.evalSummary, running: false, lastRun: nowStr() },
+      }));
+      showToast('50 题回归评测完成：EX 94.0%，RLS 100%，SQL 泄露 0 次');
+    }, 650);
+  }, [showToast]);
+
+  const toggleFeedbackStatus = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      feedbacks: prev.feedbacks.map((f) =>
+        f.id === id ? { ...f, status: f.status === 'open' ? 'resolved' : 'open' } : f
+      ),
+    }));
+  }, []);
+
+  const updateSkillPrompt = useCallback(
+    (id: string, prompt: string) => {
+      setState((prev) => ({
+        ...prev,
+        skills: prev.skills.map((s) => (s.id === id ? { ...s, prompt, updated: '刚刚' } : s)),
+      }));
+      showToast('已保存技能指令');
+    },
+    [showToast]
+  );
+
+  const createSkill = useCallback(
+    (name: string, desc: string): string => {
+      const id = `sk_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        skills: [{ id, name, tag: '对话和看板', updated: '刚刚', desc, prompt: '在此编写分析步骤与 Python 沙箱算子调用指令。' }, ...prev.skills],
+      }));
+      showToast(`已创建技能「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const toggleAutomation = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        automations: prev.automations.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)),
+      }));
+      showToast('已更新自动化启停状态');
+    },
+    [showToast]
+  );
+
+  const createAutomation = useCallback(
+    (name: string, cron: string, kind: 'schedule' | 'monitor'): string => {
+      const id = `au_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        automations: [
+          {
+            id,
+            kind,
+            name,
+            agent: prev.agents[0]?.name || 'CRM 漏斗分析专家',
+            cron,
+            target: 'Web 报告中心 + 管理层可见',
+            identity: `${ROLE_META[prev.role].userName}（${ROLE_META[prev.role].label}）`,
+            enabled: false,
+            desc: '新建自动化任务，建议先点击「立即触发试运行」确认口径后再启用。',
+          },
+          ...prev.automations,
+        ],
+      }));
+      showToast(`已创建${kind === 'schedule' ? '定时任务' : '异动监控'}「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const toggleFieldAiIndex = useCallback(
+    (tableName: string, idx: number) => {
+      setState((prev) => {
+        const tbl = prev.tableMeta[tableName];
+        if (!tbl) return prev;
+        const fields = tbl.fields.map((f, i) =>
+          i === idx ? { ...f, aiIndex: !f.aiIndex, indexedCnt: !f.aiIndex ? f.indexedCnt || 1240 : 0 } : f
+        );
+        return { ...prev, tableMeta: { ...prev.tableMeta, [tableName]: { ...tbl, fields } } };
+      });
+      showToast('已更新字段 AI 值索引状态');
+    },
+    [showToast]
+  );
+
+  const setFieldMask = useCallback(
+    (tableName: string, idx: number, mask: FieldMeta['mask']) => {
+      setState((prev) => {
+        const tbl = prev.tableMeta[tableName];
+        if (!tbl) return prev;
+        const fields = tbl.fields.map((f, i) => (i === idx ? { ...f, mask } : f));
+        return { ...prev, tableMeta: { ...prev.tableMeta, [tableName]: { ...tbl, fields } } };
+      });
+      showToast(`已设置脱敏策略：${mask}`);
+    },
+    [showToast]
+  );
+
+  const updateFieldRemark = useCallback((tableName: string, idx: number, remark: string) => {
+    setState((prev) => {
+      const tbl = prev.tableMeta[tableName];
+      if (!tbl) return prev;
+      const fields = tbl.fields.map((f, i) => (i === idx ? { ...f, remark, src: '人工' as const } : f));
+      return { ...prev, tableMeta: { ...prev.tableMeta, [tableName]: { ...tbl, fields } } };
+    });
+  }, []);
+
+  const toggleFieldHidden = useCallback(
+    (tableName: string, idx: number) => {
+      setState((prev) => {
+        const tbl = prev.tableMeta[tableName];
+        if (!tbl) return prev;
+        const fields = tbl.fields.map((f, i) => (i === idx ? { ...f, hidden: !f.hidden } : f));
+        return { ...prev, tableMeta: { ...prev.tableMeta, [tableName]: { ...tbl, fields } } };
+      });
+      showToast('已更新字段隐藏状态');
+    },
+    [showToast]
+  );
+
+  const optimizeTableRemark = useCallback(
+    (tableName: string) => {
+      setState((prev) => {
+        const tbl = prev.tableMeta[tableName];
+        if (!tbl) return prev;
+        return {
+          ...prev,
+          tableMeta: {
+            ...prev.tableMeta,
+            [tableName]: { ...tbl, remark: `${tbl.remark}（已由 AI 补全主键、粒度与排除测试单说明）`, remarkSrc: 'AI' },
+          },
+        };
+      });
+      showToast('AI 已优化表描述');
+    },
+    [showToast]
+  );
+
+  const toggleMetric = useCallback(
+    (id: string, target: 'mgmt' | 'exec') => {
+      let msg = '';
+      setState((prev) => ({
+        ...prev,
+        metrics: prev.metrics.map((m) => {
+          if (m.id !== id || m.status === 'draft') return m;
+          const mgmtOpen = target === 'mgmt' ? !m.mgmtOpen : m.mgmtOpen;
+          const execOpen = target === 'exec' ? !m.execOpen : m.execOpen;
+          const status = mgmtOpen || execOpen ? 'published' : 'verified';
+          const action =
+            target === 'mgmt'
+              ? mgmtOpen
+                ? '对管理层开放'
+                : '撤回管理层权限'
+              : execOpen
+              ? '对执行层开放'
+              : '撤回执行层权限';
+          msg = `已更新「${m.name}」：${action}`;
+          return {
+            ...m,
+            mgmtOpen,
+            execOpen,
+            status,
+            updatedAt: nowStr(),
+            audit: [{ time: nowStr(), actor: '林致远（数据分析师）', action, note: '通过指标库独立开关实时变更。' }, ...m.audit],
+          };
+        }),
+      }));
+      if (msg) showToast(msg);
+    },
+    [showToast]
+  );
+
+  const verifyMetric = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        metrics: prev.metrics.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                status: m.status === 'draft' ? 'verified' : m.status,
+                updatedAt: nowStr(),
+                audit: [
+                  { time: nowStr(), actor: '林致远（数据分析师）', action: '试跑验证通过', note: 'SQLGlot 多方言校验通过，已解锁角色开放开关。' },
+                  ...m.audit,
+                ],
+              }
+            : m
+        ),
+      }));
+      showToast('试跑验证通过，现在可逐个开放给管理层/执行层');
+    },
+    [showToast]
+  );
+
+  const updateMetricDef = useCallback((id: string, definition: string) => {
+    setState((prev) => ({
+      ...prev,
+      metrics: prev.metrics.map((m) => (m.id === id ? { ...m, definition, updatedAt: nowStr() } : m)),
+    }));
+  }, []);
+
+  const updateMetricSql = useCallback((id: string, dialect: SqlDialect, sql: string) => {
+    setState((prev) => ({
+      ...prev,
+      metrics: prev.metrics.map((m) => (m.id === id ? { ...m, sqls: { ...m.sqls, [dialect]: sql }, updatedAt: nowStr() } : m)),
+    }));
+  }, []);
+
+  const createMetric = useCallback(
+    (name: string, code: string, domain: string): string => {
+      const id = `m_${Date.now()}`;
+      const safeCode = code.trim() || `custom_metric_${Date.now().toString().slice(-3)}`;
+      setState((prev) => ({
+        ...prev,
+        metrics: [
+          {
+            id,
+            code: safeCode,
+            name: name.trim() || '新建指标',
+            domain: domain || 'opp_funnel',
+            status: 'draft',
+            mgmtOpen: false,
+            execOpen: false,
+            owner: '林致远',
+            updatedAt: nowStr(),
+            definition: '新建草稿指标，请补全业务口径说明并试跑验证 SQL 后再逐个开放。',
+            sqls: {
+              tsql: `SELECT TOP 1000 [region_code], COUNT(*) AS [${safeCode}]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nGROUP BY [region_code];`,
+              mysql: `SELECT \`region_code\`, COUNT(*) AS \`${safeCode}\`\nFROM \`crm_dw\`.\`dws_crm_opp_funnel_wide\`\nGROUP BY \`region_code\` LIMIT 1000;`,
+              databricks: `SELECT \`region_code\`, COUNT(*) AS \`${safeCode}\`\nFROM \`crm_prod\`.\`crm_dw\`.\`dws_crm_opp_funnel_wide\`\nGROUP BY \`region_code\` LIMIT 1000;`,
+            },
+            audit: [{ time: nowStr(), actor: '林致远（数据分析师）', action: '新建草稿', note: '等待试跑验证后逐个开放。' }],
+          },
+          ...prev.metrics,
+        ],
+      }));
+      showToast(`已新建草稿指标「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const setDefaultModelGroup = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        modelGroups: prev.modelGroups.map((g) => ({ ...g, isDefault: g.id === id })),
+      }));
+      showToast('已设为全站默认模型组');
+    },
+    [showToast]
+  );
+
+  const toggleModelEnabled = useCallback((groupId: string, modelId: string) => {
+    setState((prev) => ({
+      ...prev,
+      modelGroups: prev.modelGroups.map((g) =>
+        g.id === groupId
+          ? { ...g, models: g.models.map((m) => (m.id === modelId ? { ...m, enabled: !m.enabled } : m)) }
+          : g
+      ),
+    }));
+  }, []);
+
+  const updateModelRoute = useCallback(
+    (groupId: string, slot: 'fast' | 'omni' | 'agent', modelId: string) => {
+      setState((prev) => ({
+        ...prev,
+        modelGroups: prev.modelGroups.map((g) =>
+          g.id === groupId ? { ...g, routes: { ...g.routes, [slot]: modelId } } : g
+        ),
+      }));
+      showToast(`已将 ${slot.toUpperCase()} 路由切换至 ${modelId}`);
+    },
+    [showToast]
+  );
+
+  const updateModelOption = useCallback(
+    (groupId: string, modelId: string, patch: { ctx?: number; reasoningContent?: boolean }) => {
+      setState((prev) => ({
+        ...prev,
+        modelGroups: prev.modelGroups.map((g) =>
+          g.id === groupId
+            ? { ...g, models: g.models.map((m) => (m.id === modelId ? { ...m, ...patch } : m)) }
+            : g
+        ),
+      }));
+    },
+    []
+  );
+
+  const createModelGroup = useCallback(
+    (name: string, protocol: 'OpenAI' | 'Anthropic', baseUrl: string): string => {
+      const id = `mg_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        modelGroups: [
+          ...prev.modelGroups,
+          {
+            id,
+            name: name.trim() || `${protocol} 自定义模型组`,
+            isDefault: false,
+            protocol,
+            baseUrl: baseUrl.trim() || 'https://api.openai.com/v1',
+            privacy: 'metadata_only（零客户明细行出域）',
+            models: [
+              { id: 'custom-model', label: '自定义模型', enabled: true, ctx: 128000, provider: `${protocol} 兼容`, fastTier: 'low', deepTier: 'high', reasoningContent: true },
+            ],
+            routes: { fast: 'custom-model', omni: 'custom-model', agent: 'custom-model' },
+          },
+        ],
+      }));
+      showToast(`已创建模型组「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const fillMemberVar = useCallback(
+    (memberId: string, value: string) => {
+      const cleaned = value
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ');
+      setState((prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === memberId ? { ...m, vars: `region = [${cleaned || 'CN_SOUTH'}]`, missing: false } : m
+        ),
+      }));
+      showToast('已补齐角色变量，受限查询已恢复可用');
+    },
+    [showToast]
+  );
+
+  const createRole = useCallback(
+    (name: string) => {
+      setState((prev) => ({
+        ...prev,
+        roles: [
+          ...prev.roles,
+          {
+            id: `r_${Date.now()}`,
+            name: name.trim() || '新业务角色',
+            code: 'custom_role',
+            members: 0,
+            policies: ['待绑定'],
+            sqlAccess: '物理剥离屏蔽',
+            allowedTables: ['dws_crm_opp_funnel_wide'],
+            deniedCols: ['impl_cost'],
+            rowFilter: 'region_code IN {{region}}',
+          },
+        ],
+      }));
+      showToast(`已创建角色「${name}」`);
+    },
+    [showToast]
+  );
+
+  const createPolicy = useCallback(
+    (name: string, effect: 'allow' | 'deny'): string => {
+      const id = `pol_${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        policies: [
+          {
+            id,
+            name: name.trim() || '新策略',
+            effect,
+            sources: [],
+            created: '2026-12-30',
+            updated: '刚刚',
+            tableRule: effect === 'allow' ? '前缀是 dws_crm_' : '字段名完全匹配 impl_cost',
+            rlsField: effect === 'allow' ? 'region_code' : '',
+            rlsOp: effect === 'allow' ? 'IN' : '',
+            rlsVar: effect === 'allow' ? 'region' : '',
+            masking: { contact_phone: true, email: true, impl_cost: true },
+          },
+          ...prev.policies,
+        ],
+      }));
+      showToast(`已创建策略「${name}」`);
+      return id;
+    },
+    [showToast]
+  );
+
+  const updatePolicy = useCallback(
+    (
+      id: string,
+      patch: Partial<{ name: string; effect: 'allow' | 'deny'; sources: string[]; rlsField: string; rlsOp: string; rlsVar: string }>
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        policies: prev.policies.map((p) => (p.id === id ? { ...p, ...patch, updated: '刚刚' } : p)),
+      }));
+    },
+    []
+  );
+
+  const togglePolicyMask = useCallback(
+    (id: string, key: string) => {
+      setState((prev) => ({
+        ...prev,
+        policies: prev.policies.map((p) =>
+          p.id === id ? { ...p, masking: { ...p.masking, [key]: !p.masking[key] }, updated: '刚刚' } : p
+        ),
+      }));
+      showToast(`已更新脱敏字段策略：${key}`);
+    },
+    [showToast]
+  );
+
+  return (
+    <AskDataContext.Provider
+      value={{
+        state,
+        toast,
+        modal,
+        showToast,
+        openModal,
+        closeModal,
+        setRole,
+        toggleTheme,
+        resetDemo,
+        setThinkMode,
+        setSelectedDialect,
+        createChat,
+        rateChat,
+        saveChatToTable,
+        addChatToDashboard,
+        toggleShareLink,
+        setDashboardRefreshFreq,
+        setReportTemplate,
+        sendDashboardCopilot,
+        extractDashboardSkill,
+        refreshSavedTable,
+        addCanvasNode,
+        cloneCanvas,
+        createAgent,
+        toggleAgentCap,
+        bindSkillToAgent,
+        updateAgentSources,
+        updateAgentText,
+        saveDoc,
+        addDoc,
+        runEval,
+        toggleFeedbackStatus,
+        updateSkillPrompt,
+        createSkill,
+        toggleAutomation,
+        createAutomation,
+        toggleFieldAiIndex,
+        setFieldMask,
+        updateFieldRemark,
+        toggleFieldHidden,
+        optimizeTableRemark,
+        toggleMetric,
+        verifyMetric,
+        updateMetricDef,
+        updateMetricSql,
+        createMetric,
+        setDefaultModelGroup,
+        toggleModelEnabled,
+        updateModelRoute,
+        updateModelOption,
+        createModelGroup,
+        fillMemberVar,
+        createRole,
+        createPolicy,
+        updatePolicy,
+        togglePolicyMask,
+      }}
+    >
+      {children}
+    </AskDataContext.Provider>
+  );
+}
+
+export function useAskData() {
+  const ctx = useContext(AskDataContext);
+  if (!ctx) throw new Error('useAskData must be used inside AskDataProvider');
+  return ctx;
+}
