@@ -55,6 +55,13 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.9.0 — 数据库接入向导、表结构与血缘关系同步、查询闭环
+- **完整数据库接入目录**（[connectorCatalog.ts](apps/web/src/lib/connectorCatalog.ts)）：对齐参考截图扩展至 26 种数据源（`Excel / CSV`、`工作簿`、`MySQL`、`SQL Server`、`PostgreSQL`、`PolarDB MySQL/PG`、`OceanBase`、`达梦`、`虚谷`、`TiDB`、`Oracle`、`GaussDB`、`TDSQL MySQL/PG`、`金仓 KingbaseES`、`GBase 8c`、`崖山 YashanDB`、`DAP`、`瀚高 HighGo`、`海量 Vastbase`、`羲和 Halo`、`Databricks SQL`、`ClickHouse`、`Doris`、`StarRocks`），补充连接说明与 `可用 / Pro / One` 分层标识。
+- **表结构与血缘关系同步 API**（[dbConnector.ts](apps/web/src/lib/dbConnector.ts)、[/api/connectors/schema](apps/web/src/app/api/connectors/schema/route.ts)）：新增 `syncSchemaAndLineage()`，在 MySQL（`information_schema.COLUMNS` / `KEY_COLUMN_USAGE`）与 SQL Server（`INFORMATION_SCHEMA.COLUMNS` / `sys.foreign_keys`）下实时只读采集表字段、主外键与依赖血缘；离线或 Databricks 场景提供确定性预览快照 `buildFallbackSchemaLineage()`。
+- **Web 工作台 UI 升级**（[LineageGraph.tsx](apps/web/src/components/LineageGraph.tsx)、[/settings/datasources/new](apps/web/src/app/settings/datasources/new/page.tsx)、[/settings/datasources/[id]](apps/web/src/app/settings/datasources/%5Bid%5D/page.tsx)）：升级 3 步添加向导（`1 选择类型 → 2 配置连接 → 3 同步表结构与血缘`），支持悬停说明卡片、表结构字段预览、分层血缘图（`ODS → DWD → DWS → 语义指标`）及「保存并去查询数据」直达 SQL 控制台。
+- **GitHub Pages 静态原型同步**（[docs/prototype/index.html](docs/prototype/index.html)）：在线原型同步上线「添加数据源向导」、「表结构与血缘」与「只读数据查询」三大子视图，保持零点击抖动。
+- **单元测试**：新增 `apps/web/src/__tests__/v9SchemaLineage.test.ts` 覆盖目录完整性、血缘快照、API 路由与原型页集成。
+
 ### v0.8.1 — 修复 GitHub Pages 静态原型页点击“抖动”问题
 - **消除同页重绘弹跳 (`docs/prototype/index.html`)**：移除 `renderMain()` 中每次点击都执行的同步重排 `void mc.offsetWidth` 与全页 `fade-in` 回放，仅在实际切换页面时触发轻微淡入；将 `@keyframes fadeIn` 改为纯透明度过渡（移除 `translateY(3px)` 垂直位移）。
 - **固定滚动槽与滚动位置**：在 `html` 添加 `scrollbar-gutter: stable; overflow-y: scroll;` 消除滚动条显隐引起的水平位移；为「技能」「自动化」左侧列表添加 `data-scroll-key` 并在同页点击时恢复滚动位置，右侧详情面板改为 `justify-start` 顶部锚定，避免标题随内容长度上下跳动。

@@ -1411,9 +1411,232 @@
     // =========================================================================
     // Settings: Data Sources + Table & Field Semantics / Hidden / Masking / AI Index
     // =========================================================================
+    const PROTO_CONNECTOR_CATALOG = [
+      { id: 'excel', cat: 'file', name: 'Excel / CSV', sub: '.xlsx / .xls / .csv', tier: 'free', ok: true, desc: '上传本地表格文件，自动解析表头并脱敏后用于分析。' },
+      { id: 'workbook', cat: 'file', name: '工作簿', sub: '多 Sheet 联合导入', tier: 'one', ok: false, desc: '将多工作表识别为主外键关系并同步为数据集。' },
+      { id: 'mysql', cat: 'db', name: 'MySQL', sub: '5.7 / 8.0', tier: 'free', port: 3306, ok: true, desc: '直连 MySQL 只读副本，同步 information_schema 表结构与外键血缘并执行查询。' },
+      { id: 'mssql', cat: 'db', name: 'SQL Server', sub: '2016 / 2022', tier: 'free', port: 1433, ok: true, desc: '直连 SQL Server 2022 只读副本，同步表结构、外键与视图血缘并执行 T-SQL 查询。' },
+      { id: 'postgres', cat: 'db', name: 'PostgreSQL', sub: '9/14/15/16', tier: 'free', port: 5432, ok: false, desc: '连接 PostgreSQL 业务库或数仓，同步表结构并支持分析查询。' },
+      { id: 'polardb_my', cat: 'db', name: 'PolarDB', sub: 'MySQL 5.7 / 8.0', tier: 'pro', port: 3306, ok: false, desc: '阿里云 PolarDB MySQL 兼容版只读接入。' },
+      { id: 'polardb_pg', cat: 'db', name: 'PolarDB', sub: 'PostgreSQL 14/15/16', tier: 'pro', port: 5432, ok: false, desc: '阿里云 PolarDB PostgreSQL 兼容版只读接入。' },
+      { id: 'oceanbase', cat: 'db', name: 'OceanBase', sub: '4.2.2', tier: 'pro', port: 2881, ok: false, desc: '分布式关系数据库只读接入。' },
+      { id: 'dameng', cat: 'db', name: '达梦', sub: 'DM8', tier: 'pro', port: 5236, ok: false, desc: '国产信创达梦 DM8 数据库只读接入。' },
+      { id: 'xugu', cat: 'db', name: '虚谷', sub: 'V11 / V12', tier: 'pro', port: 5138, ok: false, desc: '虚谷分布式数据库规划预留。' },
+      { id: 'tidb', cat: 'db', name: 'TiDB', sub: '8.1.0', tier: 'pro', port: 4000, ok: false, desc: 'HTAP 分布式数据库规划预留。' },
+      { id: 'oracle', cat: 'db', name: 'Oracle', sub: '18c / 12c', tier: 'pro', port: 1521, ok: false, desc: '连接业务数据库或数仓后，可以直接询问订单、销售额等数据，按门店或月份比较结果。' },
+      { id: 'gaussdb', cat: 'db', name: 'GaussDB', sub: '主备版', tier: 'pro', port: 8000, ok: false, desc: '华为云 GaussDB 只读接入预留。' },
+      { id: 'tdsql_my', cat: 'db', name: 'TDSQL', sub: 'MySQL', tier: 'pro', port: 3306, ok: false, desc: '腾讯云 TDSQL MySQL 兼容版预留。' },
+      { id: 'tdsql_pg', cat: 'db', name: 'TDSQL', sub: 'PostgreSQL', tier: 'pro', port: 5432, ok: false, desc: '腾讯云 TDSQL PostgreSQL 兼容版预留。' },
+      { id: 'kingbase', cat: 'db', name: '金仓 KingbaseES', sub: 'V8', tier: 'pro', port: 54321, ok: false, desc: '人大金仓 KingbaseES V8 信创数据库预留。' },
+      { id: 'gbase', cat: 'db', name: 'GBase 8c', sub: 'V5', tier: 'pro', port: 15432, ok: false, desc: '南大通用 GBase 8c 分布式数据库预留。' },
+      { id: 'yashandb', cat: 'db', name: '崖山 YashanDB', sub: '23.2', tier: 'pro', port: 1688, ok: false, desc: '崖山 YashanDB 只读接入预留。' },
+      { id: 'dap', cat: 'db', name: 'DAP', sub: 'Beta', tier: 'pro', ok: false, desc: '数据访问代理网关连接器预留。' },
+      { id: 'highgo', cat: 'db', name: '瀚高 HighGo', sub: 'V9.0', tier: 'pro', port: 5866, ok: false, desc: '瀚高 HighGo 数据库只读接入预留。' },
+      { id: 'vastbase', cat: 'db', name: '海量 Vastbase', sub: 'G100 V2.2 / V3.0', tier: 'pro', port: 5432, ok: false, desc: '海量 Vastbase 只读接入预留。' },
+      { id: 'halo', cat: 'db', name: '羲和 Halo', sub: '通用', tier: 'pro', ok: false, desc: '羲和 Halo 通用数据库只读接入预留。' },
+      { id: 'databricks', cat: 'big', name: 'Databricks SQL', sub: 'Unity Catalog 湖仓', tier: 'free', port: 443, ok: true, desc: 'Phase 3 数仓升级预留连接器，启用后自动复用全部语义指标与血缘。' }
+    ];
+
+    function ensureDsProtoState() {
+      if (!state.dsMode) state.dsMode = 'list'; // 'list' | 'wizard' | 'lineage' | 'query'
+      if (!state.dsWizStep) state.dsWizStep = 1;
+      if (!state.dsWizType) state.dsWizType = 'mysql';
+      if (!state.dsWizHost) state.dsWizHost = 'crm-ro.internal';
+      if (!state.dsWizPort) state.dsWizPort = '3306';
+      if (!state.dsWizDb) state.dsWizDb = 'crm_dw';
+      if (!state.dsWizName) state.dsWizName = '';
+      if (!state.dsPreviewId) state.dsPreviewId = 'oracle';
+      if (!state.dsQuerySql) state.dsQuerySql = 'SELECT TOP 10 opp_id, region_code, stage_code, amount_cny FROM crm_dw.dbo.dws_crm_opp_funnel_wide;';
+      if (state.dsQueryRan === undefined) state.dsQueryRan = false;
+    }
+
+    function openDsWizard(step) {
+      ensureDsProtoState();
+      state.dsMode = 'wizard';
+      state.dsWizStep = step || 1;
+      renderMain();
+    }
+
+    function selectProtoConnector(id) {
+      ensureDsProtoState();
+      const item = PROTO_CONNECTOR_CATALOG.find(c => c.id === id);
+      if (!item) return;
+      state.dsPreviewId = id;
+      if (!item.ok) {
+        showToast(item.name + ' 属于规划预留连接器，当前优先支持 MySQL / SQL Server / Databricks');
+        renderMain();
+        return;
+      }
+      if (item.id === 'excel') {
+        showToast('Excel / CSV 上传连接器已就绪（含 PII 自动脱敏）');
+        return;
+      }
+      state.dsWizType = item.id;
+      state.dsWizPort = String(item.port || 3306);
+      state.dsWizStep = 2;
+      renderMain();
+    }
+
+    function finishProtoWizard(goQuery) {
+      ensureDsProtoState();
+      const item = PROTO_CONNECTOR_CATALOG.find(c => c.id === state.dsWizType) || PROTO_CONNECTOR_CATALOG[2];
+      const dialect = item.id === 'mssql' ? 'tsql' : item.id === 'databricks' ? 'databricks' : 'mysql';
+      const newId = 'ds_' + Date.now();
+      state.dataSources.push({
+        id: newId,
+        name: state.dsWizName.trim() || (item.name + ' (' + state.dsWizHost + ')'),
+        type: dialect,
+        status: 'connected',
+        protection: '只读副本 · 已同步表结构与血缘 · 超时保护',
+        tables: 2,
+        desc: '主机 ' + state.dsWizHost + ':' + state.dsWizPort + ' · 数据库 ' + (state.dsWizDb || 'crm_dw')
+      });
+      state.dsMode = goQuery ? 'query' : 'lineage';
+      showToast('已添加数据源并完成表结构与血缘关系同步');
+      renderMain();
+    }
+
     function viewDataSources() {
+      ensureDsProtoState();
+      const subTabs = `<div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--content)]/60 p-0.5 text-xs">
+        ${[['list','数据源列表'],['wizard','添加数据源向导'],['lineage','表结构与血缘'],['query','只读数据查询']].map(([k,l])=>`<button onclick="state.dsMode='${k}';renderMain()" class="px-3 py-1 rounded-md transition-colors ${state.dsMode===k?'bg-[var(--card)] font-medium shadow-sm text-[var(--foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>`).join('')}
+      </div>`;
+
+      if (state.dsMode === 'wizard') {
+        const prevItem = PROTO_CONNECTOR_CATALOG.find(c => c.id === state.dsPreviewId) || PROTO_CONNECTOR_CATALOG[11];
+        const selItem = PROTO_CONNECTOR_CATALOG.find(c => c.id === state.dsWizType) || PROTO_CONNECTOR_CATALOG[2];
+        const renderCat = (cat, title) => `<div class="space-y-2">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)] flex items-center gap-1.5">${icons.database}<span>${title}</span></div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            ${PROTO_CONNECTOR_CATALOG.filter(c=>c.cat===cat).map(c=>`<button onclick="selectProtoConnector('${c.id}')" onmouseenter="state.dsPreviewId='${c.id}'" class="rounded-xl border ${c.ok?'border-[var(--card-border)] bg-[var(--card)] hover:border-[var(--primary)]/50':'border-[var(--card-border)] bg-[var(--content)]/40 opacity-80'} p-3 text-left transition-colors flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-semibold truncate">${c.name}</span>
+                ${c.ok ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--primary)]/12 text-[var(--primary)]">可用</span>` : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)]">${c.tier==='one'?'One':'Pro'}</span>`}
+              </div>
+              <span class="text-[11px] text-[var(--muted-foreground)] truncate">${c.sub}</span>
+            </button>`).join('')}
+          </div>
+        </div>`;
+
+        return `<div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1"><h1 class="text-xl font-semibold">添加数据源</h1><p class="text-xs text-[var(--muted-foreground)]">接入后自动同步原始表结构与血缘关系，并可直接用于数据查询</p></div>
+            ${subTabs}
+          </div>
+          <div class="flex items-center justify-center gap-6 text-xs py-1">
+            ${[[1,'选择类型'],[2,'配置连接'],[3,'同步表结构与血缘']].map(([n,lbl])=>`<div class="inline-flex items-center gap-2"><span class="w-6 h-6 rounded-full flex items-center justify-center tabular-nums font-medium ${state.dsWizStep>=n?'bg-[var(--primary)] text-[var(--primary-foreground)]':'bg-[var(--content)] text-[var(--muted-foreground)]'}">${n}</span><span class="${state.dsWizStep===n?'font-semibold text-[var(--foreground)]':'text-[var(--muted-foreground)]'}">${lbl}</span></div>`).join('')}
+          </div>
+          ${state.dsWizStep===1 ? `<div class="space-y-4">
+            <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div><span class="font-semibold">${prevItem.name}</span> <span class="mono text-[var(--muted-foreground)]">${prevItem.sub}</span><div class="text-[var(--muted-foreground)] mt-0.5">${prevItem.desc}</div></div>
+              ${prevItem.ok ? `<button onclick="selectProtoConnector('${prevItem.id}')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">配置 ${prevItem.name}</button>` : `<span class="px-2 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)]">${prevItem.tier==='one'?'One 预留':'Pro 预留'}</span>`}
+            </div>
+            ${renderCat('file','文件')}
+            ${renderCat('db','数据库')}
+            ${renderCat('big','大数据 / 湖仓')}
+          </div>` : state.dsWizStep===2 ? `<div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div class="flex flex-col items-center justify-center text-center gap-2 p-4 rounded-xl bg-[var(--content)]/50">
+              <div class="w-14 h-14 rounded-2xl bg-[var(--card)] border border-[var(--card-border)] flex items-center justify-center">${icons.database}</div>
+              <div class="text-sm font-semibold">${selItem.name}</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${selItem.sub}</div>
+              <div class="text-[11px] text-[var(--muted-foreground)] mt-1">仅使用只读账号直连，密码不落浏览器本地存储。</div>
+            </div>
+            <div class="md:col-span-2 space-y-3 text-xs">
+              <div class="space-y-1"><label class="font-medium">数据源名称</label><input value="${esc(state.dsWizName)}" oninput="state.dsWizName=this.value" placeholder="留空自动生成" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2"></div>
+              <div class="grid grid-cols-3 gap-3">
+                <div class="col-span-2 space-y-1"><label class="font-medium">主机</label><input value="${esc(state.dsWizHost)}" oninput="state.dsWizHost=this.value" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 mono"></div>
+                <div class="space-y-1"><label class="font-medium">端口</label><input value="${esc(state.dsWizPort)}" oninput="state.dsWizPort=this.value" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 mono"></div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div class="space-y-1"><label class="font-medium">只读用户名</label><input value="readonly_user" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 mono"></div>
+                <div class="space-y-1"><label class="font-medium">数据库 DB</label><input value="${esc(state.dsWizDb)}" oninput="state.dsWizDb=this.value" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 mono"></div>
+              </div>
+              <div class="flex flex-wrap justify-between gap-2 pt-2">
+                <button onclick="state.dsWizStep=1;renderMain()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">上一步</button>
+                <div class="flex gap-2">
+                  <button onclick="showToast('${selItem.name} 连接测试通过（发现 3 张主题表，耗时 42ms）')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">测试连接</button>
+                  <button onclick="state.dsWizStep=3;renderMain()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">下一步：同步表结构与血缘</button>
+                </div>
+              </div>
+            </div>
+          </div>` : `<div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-4 text-xs">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div><div class="text-sm font-semibold">已发现表结构与血缘依赖（${selItem.name}）</div><div class="text-[var(--muted-foreground)] mt-0.5">自动解析 ODS 原始表 → DWD 清洗表 → DWS 宽表 → 语义指标血缘</div></div>
+              <span class="px-2 py-0.5 rounded-full bg-[var(--success)]/12 text-[var(--success)]">已采集 3 张表 / 6 个血缘节点</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="p-3 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1"><div class="text-[11px] font-semibold text-[var(--muted-foreground)]">ODS 原始表</div><div class="mono">ods_crm_opportunity</div><div class="mono">ods_crm_stage_history</div></div>
+              <div class="p-3 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1"><div class="text-[11px] font-semibold text-[var(--muted-foreground)]">DWS 主题宽表</div><div class="mono font-semibold">dws_crm_opp_funnel_wide</div><div class="text-[var(--muted-foreground)]">8 字段 · PK: opp_id · FK: lead_id</div></div>
+              <div class="p-3 rounded-lg bg-[var(--primary)]/8 border border-[var(--primary)]/25 space-y-1"><div class="text-[11px] font-semibold text-[var(--primary)]">下游语义指标</div><div>商机赢单率（已授权）</div><div>平均赢单周期（待审批）</div></div>
+            </div>
+            <div class="flex flex-wrap justify-between gap-2 pt-1">
+              <button onclick="state.dsWizStep=2;renderMain()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">上一步</button>
+              <div class="flex gap-2">
+                <button onclick="finishProtoWizard(true)" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">保存并去查询数据</button>
+                <button onclick="finishProtoWizard(false)" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">立即添加并查看血缘</button>
+              </div>
+            </div>
+          </div>`}
+        </div>`;
+      }
+
+      if (state.dsMode === 'lineage') {
+        return `<div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1"><h1 class="text-xl font-semibold">表结构与血缘关系</h1><p class="text-xs text-[var(--muted-foreground)]">从源库同步的原始表、外键/视图依赖到语义指标层血缘链路</p></div>
+            ${subTabs}
+          </div>
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-4">
+            <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
+              <div class="font-semibold">CRM 商机与线索全链路血缘（ODS → DWD → DWS → 指标层）</div>
+              <button onclick="showToast('已触发只读元数据与血缘增量同步')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">重新同步血缘</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+              <div class="space-y-2"><div class="text-[11px] font-semibold text-[var(--muted-foreground)]">ODS 原始表 (3)</div><div class="p-2.5 rounded-lg border border-[var(--card-border)] mono">ods_crm_opportunity</div><div class="p-2.5 rounded-lg border border-[var(--card-border)] mono">ods_crm_stage_history</div><div class="p-2.5 rounded-lg border border-[var(--card-border)] mono">ods_ads_lead_raw</div></div>
+              <div class="space-y-2"><div class="text-[11px] font-semibold text-[var(--muted-foreground)]">DWD 清洗明细 (2)</div><div class="p-2.5 rounded-lg border border-[var(--card-border)] mono">dwd_crm_opp_snapshot</div><div class="p-2.5 rounded-lg border border-[var(--card-border)] mono">dwd_crm_lead_clean</div></div>
+              <div class="space-y-2"><div class="text-[11px] font-semibold text-[var(--primary)]">DWS 主题宽表 (2)</div><div class="p-2.5 rounded-lg border border-[var(--primary)]/30 bg-[var(--primary)]/8 mono font-semibold">dws_crm_opp_funnel_wide</div><div class="p-2.5 rounded-lg border border-[var(--primary)]/30 bg-[var(--primary)]/8 mono font-semibold">dws_crm_lead_conversion_wide</div></div>
+              <div class="space-y-2"><div class="text-[11px] font-semibold text-[var(--success)]">语义指标层 (3)</div><div class="p-2.5 rounded-lg border border-[var(--success)]/30 bg-[var(--success)]/8">商机赢单率</div><div class="p-2.5 rounded-lg border border-[var(--success)]/30 bg-[var(--success)]/8">平均赢单周期</div><div class="p-2.5 rounded-lg border border-[var(--success)]/30 bg-[var(--success)]/8">MQL 转化率</div></div>
+            </div>
+            <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+              <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-[var(--content)]/60 text-[var(--muted-foreground)]"><tr><th class="px-3 py-2">上游表</th><th class="px-3 py-2">依赖类型</th><th class="px-3 py-2">下游表 / 指标</th><th class="px-3 py-2">关联键 / 口径</th></tr></thead>
+                <tbody class="divide-y divide-[var(--card-border)] mono">
+                  <tr><td class="px-3 py-2">ods_crm_opportunity</td><td class="px-3 py-2">ETL</td><td class="px-3 py-2">dwd_crm_opp_snapshot</td><td class="px-3 py-2">opp_id</td></tr>
+                  <tr><td class="px-3 py-2">ods_crm_stage_history</td><td class="px-3 py-2">外键 FK</td><td class="px-3 py-2">dwd_crm_opp_snapshot</td><td class="px-3 py-2">opp_id</td></tr>
+                  <tr><td class="px-3 py-2">dwd_crm_opp_snapshot</td><td class="px-3 py-2">视图依赖</td><td class="px-3 py-2">dws_crm_opp_funnel_wide</td><td class="px-3 py-2">opp_id + closed_at</td></tr>
+                  <tr><td class="px-3 py-2">dws_crm_opp_funnel_wide</td><td class="px-3 py-2">指标计算</td><td class="px-3 py-2">商机赢单率</td><td class="px-3 py-2">is_won / closed</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>`;
+      }
+
+      if (state.dsMode === 'query') {
+        return `<div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1"><h1 class="text-xl font-semibold">只读数据查询控制台</h1><p class="text-xs text-[var(--muted-foreground)]">选择已接入数据源执行只读 SQL；完整直连 MySQL / SQL Server 请在本地 Web 工作台（端口 8086）运行</p></div>
+            ${subTabs}
+          </div>
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-semibold">只读查询 SQL（自动注入 TOP/LIMIT 1000 与超时保护）</div>
+              <button onclick="state.dsQueryRan=true;showToast('只读查询执行成功（返回 3 条示例记录，耗时 28ms）');renderMain()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">执行只读查询</button>
+            </div>
+            <textarea oninput="state.dsQuerySql=this.value" rows="3" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 mono text-xs">${esc(state.dsQuerySql)}</textarea>
+            ${state.dsQueryRan ? `<div class="overflow-x-auto rounded-lg border border-[var(--card-border)]"><table class="w-full text-left text-xs tabular-nums"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="px-3 py-2 mono">opp_id</th><th class="px-3 py-2 mono">region_code</th><th class="px-3 py-2 mono">stage_code</th><th class="px-3 py-2 mono">amount_cny</th></tr></thead><tbody class="divide-y divide-[var(--card-border)]"><tr><td class="px-3 py-2 mono">OPP-202611-001</td><td class="px-3 py-2">EAST</td><td class="px-3 py-2">WON</td><td class="px-3 py-2">128,000</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-002</td><td class="px-3 py-2">SOUTH</td><td class="px-3 py-2">NEGOTIATION</td><td class="px-3 py-2">86,500</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-003</td><td class="px-3 py-2">NORTH</td><td class="px-3 py-2">PROPOSAL</td><td class="px-3 py-2">214,000</td></tr></tbody></table></div>` : `<div class="p-3 rounded-lg bg-[var(--content)]/60 text-[var(--muted-foreground)]">点击「执行只读查询」预览结果集；服务端真实直连支持 /api/connectors/test、/api/connectors/schema 与 /api/connectors/query。</div>`}
+          </div>
+        </div>`;
+      }
+
       return `<div class="space-y-5">
-        <div class="space-y-1"><h1 class="text-xl font-semibold">数据源与语义准备</h1><p class="text-xs text-[var(--muted-foreground)]">支持 SQL Server 2022 / MySQL 8.0 现网只读源，预留 Databricks 连接器；点击「字段与语义配置」管理备注、脱敏与 AI 值索引</p></div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1"><h1 class="text-xl font-semibold">数据源与语义准备</h1><p class="text-xs text-[var(--muted-foreground)]">添加数据来源以同步原始表结构与血缘关系，并支持只读数据查询与 ChatBI 问数</p></div>
+          <div class="flex flex-wrap items-center gap-2">
+            ${subTabs}
+            <button onclick="openDsWizard(1)" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium inline-flex items-center gap-1">${icons.plus}<span>添加数据源</span></button>
+          </div>
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           ${state.dataSources.map(ds=>`<div class="rounded-xl border ${ds.status==='connected'?'border-[var(--card-border)] bg-[var(--card)]':'border-dashed border-[var(--border)] bg-[var(--content)]/40'} p-4 flex flex-col justify-between gap-4">
             <div class="space-y-2">
@@ -1423,7 +1646,8 @@
               <div class="mono text-xs text-[var(--muted-foreground)]">方言：${ds.type} · ${ds.protection}</div>
             </div>
             <div class="flex gap-2 text-xs">
-              ${ds.status==='connected'?`<button onclick="openSemantics('${ds.id}')" class="flex-1 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">字段与语义配置</button>`:`<button onclick="showToast('Databricks 连接器将在 Phase 3 启用，YAML 零改写')" class="flex-1 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">查看预留模板</button>`}
+              <button onclick="state.dsMode='lineage';renderMain()" class="flex-1 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">表结构与血缘</button>
+              ${ds.status==='connected'?`<button onclick="openSemantics('${ds.id}')" class="flex-1 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">字段与语义配置</button>`:`<button onclick="openDsWizard(1)" class="flex-1 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">接入向导</button>`}
             </div>
           </div>`).join('')}
         </div>

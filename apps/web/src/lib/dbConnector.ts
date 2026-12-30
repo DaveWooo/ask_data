@@ -1,5 +1,13 @@
 import type { Role, SqlDialect } from '@/types/askdata';
 import {
+  buildFallbackSchemaLineage,
+  type LineageEdge,
+  type LineageNode,
+  type SchemaLineageSnapshot,
+  type TableColumnSchema,
+  type TableSchemaInfo,
+} from '@/lib/connectorCatalog';
+import {
   injectRowLevelSecurity,
   validateReadOnlySql,
   validateTableAndColumnPolicy,
@@ -465,6 +473,181 @@ export async function executeReadOnlyDbQuery(
       latencyMs: Date.now() - start,
       code: 'QUERY_FAILED',
       error: msg.replace(cfg.password || '\u0000', '***'),
+    };
+  }
+}
+
+export async function syncSchemaAndLineage(
+  cfg: DbConnectorConfig,
+  selectedTables: string[] = []
+): Promise<SchemaLineageSnapshot> {
+  const check = validateConnectorConfig(cfg);
+  if (!check.ok) {
+    return buildFallbackSchemaLineage(cfg.engine, selectedTables);
+  }
+
+  const dbName = cfg.databases?.[0];
+  const now = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const filterSet = new Set(selectedTables.map((t) => t.split('.').pop()?.toLowerCase() || t.toLowerCase()));
+
+  if (cfg.engine === 'mysql') {
+    try {
+      const mysql = await import('mysql2/promise');
+      const conn = await mysql.createConnection({
+        host: cfg.host.trim(),
+        port: Number(cfg.port),
+        user: cfg.user.trim(),
+        password: cfg.password || '',
+        database: dbName || undefined,
+        connectTimeout: 5000,
+      });
+      try {
+        const [colRows] = await conn.query(
+          dbName
+            ? 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, DATA_TYPE AS dtype, IS_NULLABLE AS nul, COLUMN_KEY AS ckey, COLUMN_COMMENT AS cmt FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT 500'
+            : 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, DATA_TYPE AS dtype, IS_NULLABLE AS nul, COLUMN_KEY AS ckey, COLUMN_COMMENT AS cmt FROM information_schema.COLUMNS WHERE TABLE_SCHEMA NOT IN ("mysql","information_schema","performance_schema","sys") ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION LIMIT 500',
+          dbName ? [dbName] : []
+        );
+        const [fkRows] = await conn.query(
+          dbName
+            ? 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, REFERENCED_TABLE_SCHEMA AS rsch, REFERENCED_TABLE_NAME AS rtbl FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL LIMIT 200'
+            : 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, REFERENCED_TABLE_SCHEMA AS rsch, REFERENCED_TABLE_NAME AS rtbl FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_NAME IS NOT NULL LIMIT 200',
+          dbName ? [dbName] : []
+        );
+        const tableMap = new Map<string, TableColumnSchema[]>();
+        for (const r of (Array.isArray(colRows) ? colRows : []) as Array<Record<string, unknown>>) {
+          const tblName = String(r.tbl || '');
+          if (filterSet.size > 0 && !filterSet.has(tblName.toLowerCase())) continue;
+          const full = `${String(r.sch || '')}.${tblName}`;
+          const list = tableMap.get(full) || [];
+          list.push({
+            name: String(r.col || ''),
+            dataType: String(r.dtype || '').toUpperCase(),
+            nullable: String(r.nul || 'YES') === 'YES',
+            key: r.ckey === 'PRI' ? 'PK' : r.ckey === 'MUL' ? 'FK' : '',
+            comment: String(r.cmt || ''),
+          });
+          tableMap.set(full, list);
+        }
+        const tables: TableSchemaInfo[] = Array.from(tableMap.entries()).map(([table, columns]) => ({
+          table,
+          tableType: 'BASE TABLE',
+          columns,
+        }));
+        const nodes: LineageNode[] = tables.map((t) => ({
+          id: t.table,
+          label: t.table.split('.').pop() || t.table,
+          layer: t.table.includes('dws_') ? 'dws' : t.table.includes('dwd_') ? 'dwd' : 'raw',
+          engine: 'MySQL',
+        }));
+        const edges: LineageEdge[] = [];
+        for (const r of (Array.isArray(fkRows) ? fkRows : []) as Array<Record<string, unknown>>) {
+          const from = `${String(r.rsch || '')}.${String(r.rtbl || '')}`;
+          const to = `${String(r.sch || '')}.${String(r.tbl || '')}`;
+          edges.push({ from, to, relation: 'fk', via: String(r.col || '') });
+        }
+        if (tables.length === 0) {
+          return buildFallbackSchemaLineage('mysql', selectedTables);
+        }
+        return {
+          ok: true,
+          engine: 'mysql',
+          mode: 'live',
+          syncedAt: now,
+          tables,
+          nodes,
+          edges,
+          message: `已从 MySQL 实时同步 ${tables.length} 张表结构与 ${edges.length} 条外键血缘关系`,
+        };
+      } finally {
+        await conn.end().catch(() => {});
+      }
+    } catch {
+      const fb = buildFallbackSchemaLineage('mysql', selectedTables);
+      return {
+        ...fb,
+        message: `MySQL 实时连接不可达，已生成表结构与血缘预览快照（${fb.tables.length} 张表，${fb.edges.length} 条依赖边）`,
+      };
+    }
+  }
+
+  // SQL Server (mssql)
+  try {
+    const mssql = await import('mssql');
+    const pool = new mssql.ConnectionPool({
+      server: cfg.host.trim(),
+      port: Number(cfg.port),
+      user: cfg.user.trim(),
+      password: cfg.password || '',
+      database: dbName || 'master',
+      options: {
+        encrypt: Boolean(cfg.encrypt),
+        trustServerCertificate: cfg.trustServerCertificate ?? true,
+        readOnlyIntent: true,
+      },
+      connectionTimeout: 5000,
+      requestTimeout: 8000,
+    });
+    await pool.connect();
+    try {
+      const colRes = await pool
+        .request()
+        .query("SELECT TOP 500 TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, DATA_TYPE AS dtype, IS_NULLABLE AS nul FROM INFORMATION_SCHEMA.COLUMNS ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION");
+      const fkRes = await pool
+        .request()
+        .query("SELECT TOP 200 OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS rsch, OBJECT_NAME(fk.referenced_object_id) AS rtbl, OBJECT_SCHEMA_NAME(fk.parent_object_id) AS sch, OBJECT_NAME(fk.parent_object_id) AS tbl, COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS col FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id");
+
+      const tableMap = new Map<string, TableColumnSchema[]>();
+      for (const r of (colRes.recordset || []) as Array<Record<string, unknown>>) {
+        const tblName = String(r.tbl || '');
+        if (filterSet.size > 0 && !filterSet.has(tblName.toLowerCase())) continue;
+        const full = `${dbName || 'crm_dw'}.${String(r.sch || 'dbo')}.${tblName}`;
+        const list = tableMap.get(full) || [];
+        list.push({
+          name: String(r.col || ''),
+          dataType: String(r.dtype || '').toUpperCase(),
+          nullable: String(r.nul || 'YES') === 'YES',
+        });
+        tableMap.set(full, list);
+      }
+      const tables: TableSchemaInfo[] = Array.from(tableMap.entries()).map(([table, columns]) => ({
+        table,
+        tableType: 'BASE TABLE',
+        columns,
+      }));
+      if (tables.length === 0) {
+        return buildFallbackSchemaLineage('mssql', selectedTables);
+      }
+      const nodes: LineageNode[] = tables.map((t) => ({
+        id: t.table,
+        label: t.table.split('.').pop() || t.table,
+        layer: t.table.includes('dws_') ? 'dws' : t.table.includes('dwd_') ? 'dwd' : 'raw',
+        engine: 'SQL Server',
+      }));
+      const edges: LineageEdge[] = ((fkRes.recordset || []) as Array<Record<string, unknown>>).map((r) => ({
+        from: `${dbName || 'crm_dw'}.${String(r.rsch || 'dbo')}.${String(r.rtbl || '')}`,
+        to: `${dbName || 'crm_dw'}.${String(r.sch || 'dbo')}.${String(r.tbl || '')}`,
+        relation: 'fk' as const,
+        via: String(r.col || ''),
+      }));
+      return {
+        ok: true,
+        engine: 'mssql',
+        mode: 'live',
+        syncedAt: now,
+        tables,
+        nodes,
+        edges,
+        message: `已从 SQL Server 实时同步 ${tables.length} 张表结构与 ${edges.length} 条外键血缘关系`,
+      };
+    } finally {
+      await pool.close().catch(() => {});
+    }
+  } catch {
+    const fb = buildFallbackSchemaLineage('mssql', selectedTables);
+    return {
+      ...fb,
+      message: `SQL Server 实时连接不可达，已生成表结构与血缘预览快照（${fb.tables.length} 张表，${fb.edges.length} 条依赖边）`,
     };
   }
 }
