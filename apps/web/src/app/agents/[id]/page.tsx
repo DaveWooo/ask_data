@@ -11,6 +11,7 @@ import {
   IconArrowUpRight,
   IconDatabase,
   IconDoc,
+  IconDownload,
   IconFlask,
   IconLock,
   IconPlus,
@@ -350,7 +351,44 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
 
       {/* 5. 审计日志 */}
       {tab === 'audit' && (
-        <div className="split-master-detail">
+        <div className="stack-md">
+          <div className="toolbar">
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              共 <strong className="tabular-nums">{state.auditLogs.length}</strong> 条审计记录（导出 CSV 已内置防公式注入保护）
+            </div>
+            <div className="row-wrap">
+              {(['csv', 'json'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    void fetch('/api/audit/export', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ logs: state.auditLogs, format: fmt }),
+                    })
+                      .then((r) => r.json())
+                      .then((res: { ok?: boolean; exported?: { fileName: string; mimeType: string; content: string; count: number } }) => {
+                        if (!res.ok || !res.exported) throw new Error('export failed');
+                        const blob = new Blob([res.exported.content], { type: res.exported.mimeType });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = res.exported.fileName;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        showToast(`已导出 ${res.exported.count} 条审计日志（${fmt.toUpperCase()}）`);
+                      })
+                      .catch(() => showToast('审计日志导出失败'));
+                  }}
+                >
+                  <IconDownload size={13} />导出 {fmt.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="split-master-detail">
           <div className="split-left">
             {state.auditLogs.map((log) => (
               <button
@@ -399,6 +437,7 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               </>
             )}
           </div>
+        </div>
         </div>
       )}
 

@@ -110,7 +110,27 @@ export default function CanvasPage() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => showToast(`已将节点「${activeNode.title}」SQL 收录至 Golden SQL 候选池`)}
+                onClick={() => {
+                  void fetch('/api/golden/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      question: activeNode.title,
+                      sql: activeNode.sql[state.selectedDialect],
+                      dialect: state.selectedDialect,
+                      tags: ['canvas', activeNode.kind],
+                    }),
+                  })
+                    .then((r) => r.json())
+                    .then((res: { ok?: boolean; entry?: { id: string }; error?: string }) => {
+                      if (res.ok && res.entry) {
+                        showToast(`已通过只读校验并收录至 Golden SQL 候选池（${res.entry.id}）`);
+                      } else {
+                        showToast(res.error || '当前节点 SQL 未通过只读校验（非数据节点不可收录）');
+                      }
+                    })
+                    .catch(() => showToast('Golden SQL 校验接口暂不可用'));
+                }}
               >
                 <IconWand size={13} />收录 Golden SQL
               </button>

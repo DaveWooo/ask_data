@@ -10,7 +10,41 @@ export default function AutomationsPage() {
   const [tab, setTab] = useState<'schedule' | 'monitor'>('schedule');
   const list = state.automations.filter((a) => a.kind === tab);
   const [selectedId, setSelectedId] = useState<string>('');
+  const [lastRun, setLastRun] = useState<{ id: string; summary: string; triggeredAlert: boolean; latencyMs: number; executedAt: string } | null>(null);
   const active = list.find((a) => a.id === selectedId) || list[0];
+
+  const handleDryRun = async () => {
+    if (!active) return;
+    try {
+      const res = await fetch('/api/automations/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: active.id,
+          name: active.name,
+          kind: active.kind,
+          agent: active.agent,
+          identity: active.identity,
+          target: active.target,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setLastRun({
+          id: active.id,
+          summary: data.summary,
+          triggeredAlert: Boolean(data.triggeredAlert),
+          latencyMs: data.latencyMs,
+          executedAt: data.executedAt,
+        });
+        showToast(data.summary);
+      } else {
+        showToast('试运行失败，请检查任务配置');
+      }
+    } catch {
+      showToast('自动化执行接口暂不可用');
+    }
+  };
 
   return (
     <div className="stack-lg">
@@ -84,11 +118,18 @@ export default function AutomationsPage() {
                 </div>
               </div>
 
+              {lastRun && lastRun.id === active.id && (
+                <div className={`callout ${lastRun.triggeredAlert ? 'callout-warning' : 'callout-success'}`}>
+                  <div style={{ fontWeight: 600 }}>最近试运行结果（{lastRun.executedAt} · {lastRun.latencyMs}ms）</div>
+                  <div style={{ marginTop: 4 }}>{lastRun.summary}</div>
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => showToast(`已触发「${active.name}」试运行（耗时 1.3s，0 明细行出域）`)}
+                  onClick={() => void handleDryRun()}
                 >
                   <IconBolt size={14} />立即触发试运行
                 </button>

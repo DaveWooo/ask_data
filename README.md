@@ -34,7 +34,9 @@
   - `reportExporter.ts`：自动化经营周/月报导出引擎（Markdown 与可打印 HTML/PDF，严格绑定沙箱聚合 JSON、零客户明文与零 SQL 泄露）。
   - `modelGateway.ts`：模型端点 URL/协议校验与兼容性探活器（支持 `OpenAI`/`Anthropic` 与 `metadata_only`/`intranet_isolated` 模式识别）。
   - `datasourceAdapter.ts`：多引擎只读数据源适配器规范与干跑探活器（SQL Server 2022 `RCSI`/`LOCK_TIMEOUT`、MySQL `MAX_EXECUTION_TIME`、Databricks Unity Catalog）。
-- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`、`POST /api/reports/export`、`POST /api/models/probe`、`POST /api/datasources/probe`。
+  - `auditAndGolden.ts`：审计日志防公式注入 CSV / JSON 导出器与 Golden SQL 只读校验入库器。
+  - `automationRunner.ts`：定时报告任务与异动阈值监控的真实试运行执行器（按执行身份推断 RLS 视角）。
+- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`、`POST /api/reports/export`、`POST /api/models/probe`、`POST /api/datasources/probe`、`POST /api/automations/run`、`POST /api/audit/export`、`POST /api/golden/save`。
 
 ### 本地运行与单元测试规范
 
@@ -53,7 +55,13 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.3.0 — 补齐第四张主题宽表、自动报告导出引擎与模型/数据源探活适配器
+### v0.4.0 — 审计日志防注入导出、Golden SQL 只读校验与自动化试运行引擎
+- **审计日志导出 (`auditAndGolden.ts` + `POST /api/audit/export`)**：支持将智能体执行审计记录导出为带 UTF-8 BOM 与**防 Excel 公式注入转义**的 CSV 或结构化 JSON；已接入「智能体详情 → 审计日志」页签。
+- **Golden SQL 入库校验 (`auditAndGolden.ts` + `POST /api/golden/save`)**：在分析画卷点击「收录 Golden SQL」时强制执行只读 SQL 安全校验，阻断非查询语句或纯注释节点误入样本库。
+- **自动化试运行执行器 (`automationRunner.ts` + `POST /api/automations/run`)**：定时任务试运行真实调用报告引擎并按执行身份匹配 RLS 范围，异动监控执行阈值校验并返回预警状态；已接入「自动化」页并渲染试运行结果卡片。
+- **单元测试扩充 (`apps/web/src/__tests__/v4Engines.test.ts`)**：新增 8 条单元测试（共 6 个测试文件、40 条用例）。
+
+### v0.3.0 — 补齐第四张主题宽表、自动报告导出引擎与模型/数据源探活适配器（commit `6d32656`）
 - **第四张 Phase 2 主题宽表 (`semantic_models/crm/sales_activity.yaml`)**：补齐 `dws_crm_sales_activity_wide`，新增线索平均首响时长、高意向商机跟进覆盖率、商机阶段推进率 3 项指标，并在 `glossary.yaml` 补齐同义词；消除 `semanticLayer.ts` 的 3 条 Turbopack 动态 `fs` trace 构建警告。
 - **自动经营报告导出引擎 (`reportExporter.ts` + `POST /api/reports/export`)**：支持一键生成结构化 **Markdown** 与可打印 **HTML / PDF** 经营周/月报，在「数据看板」页顶部接入 **导出 MD 报告** 与 **导出 HTML / PDF** 按钮。
 - **模型网关探活器 (`modelGateway.ts` + `POST /api/models/probe`)**：实现 Endpoint URL 合法性校验、协议路径检查（`/chat/completions` / `/messages`）与内网隔离模式识别，并接入「模型组管理」页 **探测** 按钮。
