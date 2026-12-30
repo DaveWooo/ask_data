@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
-import { IconLock, IconPlus, IconShield, IconUsers } from '@/components/Icons';
+import { IconArrowUpRight, IconLock, IconPlus, IconShield, IconUsers } from '@/components/Icons';
 
 export default function RolesPage() {
   const { state, openModal } = useAskData();
@@ -16,9 +17,17 @@ export default function RolesPage() {
           <h1 className="page-title">数据角色与权限预览</h1>
           <p className="page-subtitle">通过分层数据角色实现「允许查哪张表、屏蔽哪几列、注入什么行级过滤、是否剥离 SQL」</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => openModal({ type: 'create_role' })}>
-          <IconPlus size={14} />新建角色
-        </button>
+        <div className="row-wrap">
+          <Link href="/settings/members" className="btn btn-sm">
+            <IconUsers size={13} />项目成员
+          </Link>
+          <Link href="/settings/metrics" className="btn btn-sm">
+            逐个开放指标 <IconArrowUpRight size={13} />
+          </Link>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => openModal({ type: 'create_role' })}>
+            <IconPlus size={14} />新建角色
+          </button>
+        </div>
       </div>
 
       <div className="split-master-detail">
@@ -59,17 +68,29 @@ export default function RolesPage() {
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>绑定策略</span>
                   <div className="row-wrap">
-                    {active.policies.map((p) => (
-                      <span key={p} className="badge badge-primary"><IconShield size={12} />{p}</span>
-                    ))}
+                    {active.policies.map((p) => {
+                      const matchedPol = state.policies.find((x) => x.name === p);
+                      const targetHref = matchedPol ? `/settings/policies/${matchedPol.id}` : '/settings/policies';
+                      return (
+                        <Link key={p} href={targetHref} className="badge badge-primary">
+                          <IconShield size={12} />{p}
+                        </Link>
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>允许访问宽表</span>
                   <div className="row-wrap">
-                    {active.allowedTables.map((t) => (
-                      <span key={t} className="badge mono">{t}</span>
-                    ))}
+                    {active.allowedTables.map((t) => {
+                      const dsId = state.tableMeta[t]?.dsId;
+                      const targetHref = dsId ? `/settings/datasources/${dsId}` : '/settings/datasources';
+                      return (
+                        <Link key={t} href={targetHref} className="badge mono">
+                          {t}
+                        </Link>
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="kv-row">

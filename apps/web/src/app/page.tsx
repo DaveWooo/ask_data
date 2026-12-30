@@ -212,10 +212,10 @@ export default function WelcomePage() {
                 {state.role === 'analyst' ? <IconSparkles size={12} /> : <IconLock size={12} />}
                 {activeMeta.varHint}
               </span>
-              <span className="badge badge-primary" style={{ gap: 5 }}>
+              <Link href="/agents/a_funnel" className="badge badge-primary" style={{ gap: 5 }}>
                 <PersonaAvatar variant="funnel" size={16} />
                 CRM 漏斗分析专家
-              </span>
+              </Link>
             </div>
           </div>
         </div>

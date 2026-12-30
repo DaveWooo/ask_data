@@ -116,11 +116,21 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               {agent.sources.length === 0 ? (
                 <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>暂未绑定数据源</span>
               ) : (
-                agent.sources.map((s) => (
-                  <span key={s} className="badge badge-primary">
-                    <IconDatabase size={12} />{s}
-                  </span>
-                ))
+                agent.sources.map((s) => {
+                  const ds = state.dataSources.find((d) => d.name === s);
+                  if (state.role === 'analyst' && ds) {
+                    return (
+                      <Link key={s} href={`/settings/datasources/${ds.id}`} className="badge badge-primary">
+                        <IconDatabase size={12} />{s}
+                      </Link>
+                    );
+                  }
+                  return (
+                    <span key={s} className="badge badge-primary">
+                      <IconDatabase size={12} />{s}
+                    </span>
+                  );
+                })
               )}
             </div>
           </div>
@@ -159,9 +169,9 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               {agent.skills.map((sid) => {
                 const sk = state.skills.find((x) => x.id === sid);
                 return (
-                  <span key={sid} className="badge">
+                  <Link key={sid} href="/skills" className="badge">
                     <IconWand size={12} />{sk?.name || sid}
-                  </span>
+                  </Link>
                 );
               })}
             </div>

@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import { Switch } from '@/components/Switch';
-import { IconBell, IconBolt, IconClock, IconPlus } from '@/components/Icons';
+import { IconArrowUpRight, IconBell, IconBolt, IconClock, IconPlus } from '@/components/Icons';
 
 export default function AutomationsPage() {
   const { state, toggleAutomation, openModal, showToast } = useAskData();
@@ -102,7 +103,14 @@ export default function AutomationsPage() {
               <div className="card" style={{ padding: 0 }}>
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>执行智能体</span>
-                  <strong>{active.agent}</strong>
+                  {(() => {
+                    const matchedAgent = state.agents.find((a) => a.name === active.agent);
+                    return (
+                      <Link href={matchedAgent ? `/agents/${matchedAgent.id}` : '/agents'} className="btn-link" style={{ fontWeight: 600 }}>
+                        {active.agent} <IconArrowUpRight size={13} />
+                      </Link>
+                    );
+                  })()}
                 </div>
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>执行周期 / 触发频率</span>
@@ -110,7 +118,9 @@ export default function AutomationsPage() {
                 </div>
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>投递目标</span>
-                  <strong>{active.target}</strong>
+                  <Link href="/dashboard" className="btn-link" style={{ fontWeight: 600 }}>
+                    {active.target} <IconArrowUpRight size={13} />
+                  </Link>
                 </div>
                 <div className="kv-row">
                   <span style={{ color: 'var(--fg-muted)' }}>执行身份（决定 RLS 范围）</span>

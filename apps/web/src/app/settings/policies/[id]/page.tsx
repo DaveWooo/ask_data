@@ -77,9 +77,9 @@ export default function PolicyDetailPage({ params }: { params: Promise<{ id: str
             policy.sources.map((sid) => {
               const ds = state.dataSources.find((d) => d.id === sid);
               return (
-                <span key={sid} className="badge badge-primary">
+                <Link key={sid} href={`/settings/datasources/${sid}`} className="badge badge-primary">
                   <IconDatabase size={12} />{ds?.name || sid}
-                </span>
+                </Link>
               );
             })
           )}

@@ -245,8 +245,13 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
             <div className="callout stack-sm">
               <div style={{ fontWeight: 600 }}>{metric?.name || chat.metricCode}</div>
               <div style={{ color: 'var(--fg-secondary)', lineHeight: 1.6 }}>{metric?.definition || '统一业务口径指标。'}</div>
-              <div style={{ color: 'var(--fg-muted)' }}>
-                口径负责人：{metric?.owner || '林致远'} · 最近更新：{metric?.updatedAt || '2026-12-28'}
+              <div style={{ color: 'var(--fg-muted)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span>口径负责人：{metric?.owner || '林致远'} · 最近更新：{metric?.updatedAt || '2026-12-28'}</span>
+                {state.role === 'analyst' && metric && (
+                  <Link href={`/settings/metrics/${metric.id}`} className="btn-link">
+                    前往指标库编辑 SQL / 开关授权
+                  </Link>
+                )}
               </div>
               {state.role !== 'analyst' && (
                 <div className="badge" style={{ width: 'fit-content' }}>

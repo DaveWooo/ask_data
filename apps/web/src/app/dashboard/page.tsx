@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAskData } from '@/context/AskDataContext';
 import { ChannelRoiChart, ForecastChart, FunnelChart, WaterfallChart, WinRateChart } from '@/components/Charts';
@@ -316,30 +317,50 @@ function DashboardContent() {
               </tr>
             </thead>
             <tbody>
-              {state.savedTables.map((tbl) => (
-                <tr key={tbl.id}>
-                  <td style={{ fontWeight: 600 }}>{tbl.name}</td>
-                  <td>{tbl.source}</td>
-                  <td>{tbl.agent}</td>
-                  <td className="tabular-nums">{tbl.rows}</td>
-                  <td>{tbl.owner}</td>
-                  <td>{tbl.schedule}</td>
-                  <td>
-                    <div className="row-wrap">
-                      <button type="button" className="btn btn-sm" onClick={() => refreshSavedTable(tbl.id)}>
-                        <IconRefresh size={13} />立即刷新
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => openModal({ type: 'table_history', data: { tableId: tbl.id } })}
-                      >
-                        <IconClock size={13} />刷新历史 ({tbl.versions.length})
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {state.savedTables.map((tbl) => {
+                const matchedAgent = state.agents.find((a) => a.name === tbl.agent);
+                const matchedDs = state.dataSources.find((d) => d.name.includes(tbl.source) || tbl.source.includes(d.type.toUpperCase()));
+                return (
+                  <tr key={tbl.id}>
+                    <td style={{ fontWeight: 600 }}>{tbl.name}</td>
+                    <td>
+                      {state.role === 'analyst' ? (
+                        <Link href={matchedDs ? `/settings/datasources/${matchedDs.id}` : '/settings/datasources'} className="btn-link">
+                          {tbl.source}
+                        </Link>
+                      ) : (
+                        tbl.source
+                      )}
+                    </td>
+                    <td>
+                      <Link href={matchedAgent ? `/agents/${matchedAgent.id}` : '/agents'} className="btn-link">
+                        {tbl.agent}
+                      </Link>
+                    </td>
+                    <td className="tabular-nums">{tbl.rows}</td>
+                    <td>{tbl.owner}</td>
+                    <td>
+                      <Link href="/automations" className="btn-link">
+                        {tbl.schedule}
+                      </Link>
+                    </td>
+                    <td>
+                      <div className="row-wrap">
+                        <button type="button" className="btn btn-sm" onClick={() => refreshSavedTable(tbl.id)}>
+                          <IconRefresh size={13} />立即刷新
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => openModal({ type: 'table_history', data: { tableId: tbl.id } })}
+                        >
+                          <IconClock size={13} />刷新历史 ({tbl.versions.length})
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

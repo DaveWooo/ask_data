@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ROLE_META } from '@/data/seed';
 import { useAskData } from '@/context/AskDataContext';
 import type { Role } from '@/types/askdata';
+import { getBreadcrumbSegments } from '@/lib/navigation';
 import { Modals } from '@/components/Modals';
 import {
   IconArrowLeft,
@@ -34,27 +35,6 @@ import {
   IconUsers,
   IconWand,
 } from '@/components/Icons';
-
-function getBreadcrumb(path: string): string {
-  if (path === '/') return 'CRM 增长分析 / 欢迎使用';
-  if (path.startsWith('/chat/')) return 'CRM 增长分析 / 对话问数';
-  if (path === '/agents') return 'CRM 增长分析 / 智能体';
-  if (path.startsWith('/agents/')) return '智能体 / 详情与配置';
-  if (path === '/dashboard') return 'CRM 增长分析 / 数据看板与 Saved Tables';
-  if (path === '/canvas') return '分析画卷 / 多节点归因与 SQL 调试';
-  if (path === '/skills') return 'CRM 增长分析 / 技能';
-  if (path === '/automations') return 'CRM 增长分析 / 自动化';
-  if (path === '/settings/datasources') return '项目治理 / 数据源与语义';
-  if (path.startsWith('/settings/datasources/')) return '数据源 / 表与字段语义、隐藏脱敏与 AI 索引';
-  if (path === '/settings/metrics') return '项目治理 / 指标库与逐个开放';
-  if (path.startsWith('/settings/metrics/')) return '指标库 / SQL 验证与审计';
-  if (path === '/settings/models') return '系统设置 / 模型组管理 (Fast / Omni / Agent)';
-  if (path === '/settings/members') return '成员与权限 / 项目成员';
-  if (path === '/settings/roles') return '数据访问控制 / 角色与数据范围预览';
-  if (path === '/settings/policies') return '数据访问控制 / 策略';
-  if (path.startsWith('/settings/policies/')) return '策略 / 行级变量与脱敏规则';
-  return 'AskData CRM';
-}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -131,11 +111,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : (
           <>
             <div className="sidebar-brand">
-              <div className="brand-mark">
+              <button
+                type="button"
+                className="brand-mark"
+                style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
+                onClick={() => navGo('/')}
+              >
                 <span className="brand-logo">A</span>
                 <span className="brand-name">AskData</span>
                 <span className="brand-tag">CRM</span>
-              </div>
+              </button>
             </div>
 
             <div className="sidebar-project">
@@ -188,10 +173,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
 
               <div className="nav-section">
-                <div className="nav-section-title">
+                <button
+                  type="button"
+                  className="nav-section-title"
+                  style={{ border: 'none', background: 'transparent', width: '100%', cursor: 'pointer' }}
+                  onClick={() => navGo('/')}
+                  title="发起新对话"
+                >
                   <span>最近对话</span>
                   <IconArrowUpRight size={13} />
-                </div>
+                </button>
                 {state.chats.slice(0, 8).map((c) => (
                   <button
                     key={c.id}
@@ -230,7 +221,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button type="button" className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="打开导航">
               <IconMenu />
             </button>
-            <div className="breadcrumb">{getBreadcrumb(pathname)}</div>
+            <div className="breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {getBreadcrumbSegments(pathname).map((seg, i, arr) => (
+                <React.Fragment key={`${seg.label}-${i}`}>
+                  {seg.href && i < arr.length - 1 ? (
+                    <button
+                      type="button"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: 0,
+                        color: 'var(--fg-muted)',
+                        cursor: 'pointer',
+                        fontSize: 12,
+                      }}
+                      onClick={() => navGo(seg.href!)}
+                    >
+                      {seg.label}
+                    </button>
+                  ) : (
+                    <span style={{ color: i === arr.length - 1 ? 'var(--fg)' : 'var(--fg-muted)', fontWeight: i === arr.length - 1 ? 500 : 400 }}>
+                      {seg.label}
+                    </span>
+                  )}
+                  {i < arr.length - 1 && <span style={{ color: 'var(--fg-muted)' }}>/</span>}
+                </React.Fragment>
+              ))}
+            </div>
           </div>
           <div className="topbar-right">
             <span className="hide-mobile" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>体验角色</span>

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import { IconAlert, IconUsers } from '@/components/Icons';
 
@@ -14,6 +15,9 @@ export default function MembersPage() {
           <h1 className="page-title">成员与角色变量</h1>
           <p className="page-subtitle">区分「项目角色（平台操作权限）」与「数据角色（RLS 与可见指标）」，缺失变量时自动拒答</p>
         </div>
+        <Link href="/settings/roles" className="btn btn-sm">
+          <IconUsers size={13} />查看数据角色定义
+        </Link>
       </div>
 
       <div className="callout callout-warning" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -46,7 +50,11 @@ export default function MembersPage() {
                 </td>
                 <td>{mb.dept}</td>
                 <td><span className="badge">{mb.projRole}</span></td>
-                <td><span className="badge badge-primary"><IconUsers size={12} />{mb.dataRole}</span></td>
+                <td>
+                  <Link href="/settings/roles" className="badge badge-primary">
+                    <IconUsers size={12} />{mb.dataRole}
+                  </Link>
+                </td>
                 <td>
                   {mb.missing ? (
                     <span className="badge badge-warning"><IconAlert size={12} />待补齐 ({mb.vars})</span>

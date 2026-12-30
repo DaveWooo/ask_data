@@ -55,7 +55,18 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.4.0 — 审计日志防注入导出、Golden SQL 只读校验与自动化试运行引擎
+### v0.5.0 — 全站页面互联可点击改造与路由链接完整性单测
+- **顶栏与侧栏全可点击 (`navigation.ts` + `AppShell.tsx`)**：抽离 `getBreadcrumbSegments()`，将顶栏面包屑全部改为可点击分段导航；左上角 `AskData CRM` 品牌 Logo 与「最近对话」栏标题均支持一键回到首页发起新对话。
+- **业务页与治理页双向互链**：
+  - 首页 [page.tsx](apps/web/src/app/page.tsx)：输入框底部智能体徽章直达 `/agents/a_funnel`。
+  - 对话问数页 [chat/[id]/page.tsx](apps/web/src/app/chat/[id]/page.tsx)：「业务口径」页签为分析师新增直达 `/settings/metrics/[id]` 入口。
+  - 智能体详情页 [agents/[id]/page.tsx](apps/web/src/app/agents/[id]/page.tsx)：绑定数据源直达 `/settings/datasources/[id]`，挂载技能直达 `/skills`。
+  - 数据看板页 [dashboard/page.tsx](apps/web/src/app/dashboard/page.tsx)：「全部数据表」列中来源、所属智能体、刷新计划分别可点击跳转至数据源、智能体与自动化页。
+  - 自动化页 [automations/page.tsx](apps/web/src/app/automations/page.tsx)：执行智能体直达 `/agents/[id]`，投递目标直达 `/dashboard`。
+  - 治理设置页：`roles` ↔ `members` ↔ `policies/[id]` ↔ `datasources/[id]` ↔ `metrics` 实现全链路双向跳转。
+- **路由与链接完整性单测 (`apps/web/src/__tests__/navigationLinks.test.ts`)**：自动扫描全部 `href` / `router.push` / `navGo`，断言零死链且所有静态页面均可从导航触达（共 7 个测试文件、43 条用例）。
+
+### v0.4.0 — 审计日志防注入导出、Golden SQL 只读校验与自动化试运行引擎（commit `017a986`）
 - **审计日志导出 (`auditAndGolden.ts` + `POST /api/audit/export`)**：支持将智能体执行审计记录导出为带 UTF-8 BOM 与**防 Excel 公式注入转义**的 CSV 或结构化 JSON；已接入「智能体详情 → 审计日志」页签。
 - **Golden SQL 入库校验 (`auditAndGolden.ts` + `POST /api/golden/save`)**：在分析画卷点击「收录 Golden SQL」时强制执行只读 SQL 安全校验，阻断非查询语句或纯注释节点误入样本库。
 - **自动化试运行执行器 (`automationRunner.ts` + `POST /api/automations/run`)**：定时任务试运行真实调用报告引擎并按执行身份匹配 RLS 范围，异动监控执行阈值校验并返回预警状态；已接入「自动化」页并渲染试运行结果卡片。
