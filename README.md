@@ -18,6 +18,7 @@
 2. **[技术架构设计说明书](./docs/02-technical-architecture.md)**：SQL Server/MySQL→Databricks 多方言 `SQLGlot` 安全网关、三层角色与逐指标发布模型（SQL 物理剥离）、OpenAI-Compatible 公网/内网网关、本地 Python 沙箱。
 3. **[实现路线图与落地治理方案](./docs/03-implementation-roadmap.md)**：Phase 0 Figma 原型 → Phase 1 Web MVP → Phase 2 治理与自动报告 → Phase 3 Databricks & 内网私有化。
 4. **[Figma 原型设计规范与交互蓝图](./docs/04-ui-prototype-spec.md)**：Design System 与 5 大核心 Frame（业务问数台、分析师 SQL 调试台、归因报告中心、指标逐个开放授权中心、数据源与模型网关）详细线框。
+5. **[可交互 HTML 高保真原型](./docs/prototype/index.html)**：支持角色切换、指标逐个开关实时联动、SQL 三方言预览与归因瀑布图/漏斗图/趋势预测预览。
 
 ## 四阶段里程碑速览
 

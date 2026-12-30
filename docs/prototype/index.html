@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AskData — CRM 智能数据分析平台高保真交互原型</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .sql-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+  <style>
+    :root {
+      --background: #F6F8FB;
+      --content: #F1F5F9;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --foreground: #0F172A;
+      --muted-foreground: #64748B;
+      --placeholder: #94A3B8;
+      --code-foreground: #0F172A;
+      --primary: #1D4ED8;
+      --primary-foreground: #FFFFFF;
+      --secondary: #E2E8F0;
+      --link: #1D4ED8;
+      --success: #059669;
+      --warning: #D97706;
+      --error: #DC2626;
+      --chart-1: #1D4ED8;
+      --chart-2: #0EA5E9;
+      --chart-3: #10B981;
+      --chart-4: #F59E0B;
+      --chart-5: #8B5CF6;
+      --chart-6: #64748B;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0B1120;
+        --content: #111827;
+        --card: #1E293B;
+        --border: #334155;
+        --foreground: #F8FAFC;
+        --muted-foreground: #94A3B8;
+        --placeholder: #64748B;
+        --code-foreground: #E2E8F0;
+        --primary: #3B82F6;
+        --primary-foreground: #FFFFFF;
+        --secondary: #334155;
+        --link: #60A5FA;
+        --success: #10B981;
+        --warning: #F59E0B;
+        --error: #EF4444;
+      }
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Inter", sans-serif; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="app" class="min-w-0">
+    <!-- Top Global Bar -->
+    <header class="sticky top-0 z-30 bg-[var(--card)] border-b border-[var(--border)] px-3 sm:px-5 py-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 max-w-[1440px] mx-auto">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-sm shrink-0">A</div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-sm tracking-tight">AskData</span>
+              <span class="hidden sm:inline-block text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)] border border-[var(--border)]">CRM ChatBI Web 原型</span>
+            </div>
+            <div class="text-xs text-[var(--muted-foreground)] truncate">SQL Server 2022 / MySQL → Databricks · 零明文出域</div>
+          </div>
+        </div>
+
+        <!-- Global Role Switcher -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs text-[var(--muted-foreground)] hidden md:inline">当前体验角色:</span>
+          <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--content)] p-0.5 text-xs" role="tablist" aria-label="角色切换">
+            <button data-role="execution" class="role-btn px-2.5 py-1 rounded-md transition whitespace-nowrap">执行层</button>
+            <button data-role="management" class="role-btn px-2.5 py-1 rounded-md transition whitespace-nowrap">管理层</button>
+            <button data-role="analyst" class="role-btn px-2.5 py-1 rounded-md transition whitespace-nowrap">数据分析师</button>
+          </div>
+          <span id="role-scope-badge" class="hidden sm:inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]"></span>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav id="main-nav" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 max-w-[1440px] mx-auto" aria-label="页面导航"></nav>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="max-w-[1440px] mx-auto p-3 sm:p-5 space-y-4">
+      <div id="view-container"></div>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-lg border border-[var(--border)] bg-[var(--card)] px-3.5 py-2.5 shadow-lg text-xs text-[var(--foreground)]"></div>
+
+    <!-- Metric Slide-Over Drawer (Frame 04) -->
+    <div id="drawer-backdrop" class="fixed inset-0 z-40 hidden bg-black/40" onclick="closeDrawer()"></div>
+    <aside id="metric-drawer" class="fixed top-0 right-0 z-50 hidden h-full w-full sm:w-[540px] bg-[var(--card)] border-l border-[var(--border)] shadow-2xl flex flex-col">
+      <div id="drawer-content" class="flex flex-col h-full min-h-0"></div>
+    </aside>
+  </div>
+
+  <script>
+    // ---------- Seed Data (Single Source of Truth) ----------
+    const state = {
+      role: 'analyst', // 'execution' | 'management' | 'analyst'
+      activeView: 'frame04', // 'frame01' | 'frame02' | 'frame03' | 'frame04' | 'frame05'
+      analystPreviewAs: 'analyst', // inside Frame 02
+      selectedDialect: 'tsql', // 'tsql' | 'mysql' | 'databricks'
+      reportTemplate: 'funnel', // 'funnel' | 'roi'
+      reportRegion: '华东大区',
+      reportLoading: false,
+      drawerMetricId: null,
+      drawerTab: 'definition', // 'definition' | 'sql' | 'audit'
+      searchQuery: '',
+      domainFilter: 'all',
+      statusFilter: 'all',
+      llmPreset: 'deepseek',
+      llmTesting: false,
+      dbTesting: null,
+      feedbackCount: 3,
+      chatInput: '',
+      chatHistory: [
+        {
+          id: 'm1',
+          question: '华东大区上月商机赢单率环比变化如何？',
+          metricCode: 'opp_win_rate',
+          chartType: 'win_rate',
+          summary: '华东大区 11 月商机赢单率为 28.4%，环比下降 4.2 个百分点（上月 32.6%），关单总量 142 单（赢单 40 单 / 输单 102 单）。',
+          latency: '1.42s',
+          feedback: null
+        },
+        {
+          id: 'm2',
+          question: '帮我查一下上月销售个人毛利率排行',
+          metricCode: 'sales_gross_margin',
+          chartType: 'blocked',
+          summary: '',
+          latency: '0.18s',
+          feedback: null
+        }
+      ],
+      metrics: [
+        {
+          id: 'm_win_rate',
+          code: 'opp_win_rate',
+          name: '商机赢单率',
+          domain: 'opp_funnel',
+          status: 'published',
+          mgmtOpen: true,
+          execOpen: false,
+          owner: '林致远',
+          updatedAt: '2026-12-28 16:40',
+          unit: '%',
+          definition: '统计期内已赢单商机数 ÷（已赢单 + 已输单商机数），不含进行中与测试商机。',
+          logicalSql: "CAST(COUNT(CASE WHEN stage_code = '5' THEN 1 END) AS FLOAT) / NULLIF(COUNT(CASE WHEN stage_code IN ('5', '6') THEN 1 END), 0)",
+          sqls: {
+            tsql: "SELECT TOP 1000\n  FORMAT([close_date], 'yyyy-MM') AS [month],\n  CAST(COUNT(CASE WHEN [stage_code] = '5' THEN 1 END) AS FLOAT)\n    / NULLIF(COUNT(CASE WHEN [stage_code] IN ('5','6') THEN 1 END), 0) * 100 AS [win_rate_pct],\n  COUNT(CASE WHEN [stage_code] IN ('5','6') THEN 1 END) AS [closed_cnt]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nWHERE [is_test] = 0 AND [region_code] = 'CN_EAST'\nGROUP BY FORMAT([close_date], 'yyyy-MM')\nORDER BY [month] DESC;",
+            mysql: "SELECT\n  DATE_FORMAT(`close_date`, '%Y-%m') AS `month`,\n  COUNT(CASE WHEN `stage_code` = '5' THEN 1 END)\n    / NULLIF(COUNT(CASE WHEN `stage_code` IN ('5','6') THEN 1 END), 0) * 100 AS `win_rate_pct`,\n  COUNT(CASE WHEN `stage_code` IN ('5','6') THEN 1 END) AS `closed_cnt`\nFROM `crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `is_test` = 0 AND `region_code` = 'CN_EAST'\nGROUP BY DATE_FORMAT(`close_date`, '%Y-%m')\nORDER BY `month` DESC\nLIMIT 1000;",
+            databricks: "SELECT\n  DATE_FORMAT(`close_date`, 'yyyy-MM') AS `month`,\n  COUNT(CASE WHEN `stage_code` = '5' THEN 1 END)\n    / NULLIF(COUNT(CASE WHEN `stage_code` IN ('5','6') THEN 1 END), 0) * 100 AS `win_rate_pct`,\n  COUNT(CASE WHEN `stage_code` IN ('5','6') THEN 1 END) AS `closed_cnt`\nFROM `crm_prod`.`crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `is_test` = 0 AND `region_code` = 'CN_EAST'\nGROUP BY DATE_FORMAT(`close_date`, 'yyyy-MM')\nORDER BY `month` DESC\nLIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-28 16:40', actor: '林致远 (数据分析师)', action: '对管理层开放', note: '口径经销售运营签字确认，完成 T-SQL 防整数截断验证。' },
+            { time: '2026-12-27 11:20', actor: '林致远 (数据分析师)', action: '试跑验证通过', note: 'SQL Server 2022 副本耗时 1.38s，与历史月报误差 0%。' }
+          ]
+        },
+        {
+          id: 'm_valid_lead',
+          code: 'valid_lead_rate',
+          name: '有效线索率',
+          domain: 'lead_conversion',
+          status: 'published',
+          mgmtOpen: true,
+          execOpen: true,
+          owner: '陈思琪',
+          updatedAt: '2026-12-27 10:15',
+          unit: '%',
+          definition: '剔除空号、重复手机号与测试记录后，符合 ICP 资质的有效线索占比。',
+          logicalSql: 'CAST(SUM(is_valid_lead) AS FLOAT) / NULLIF(COUNT(lead_id), 0)',
+          sqls: {
+            tsql: "SELECT TOP 1000 [channel_name],\n  CAST(SUM([is_valid_lead]) AS FLOAT) / NULLIF(COUNT([lead_id]), 0) * 100 AS [valid_rate_pct]\nFROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide]\nWHERE [is_duplicate] = 0 AND [region_code] = 'CN_EAST'\nGROUP BY [channel_name];",
+            mysql: "SELECT `channel_name`,\n  SUM(`is_valid_lead`) / NULLIF(COUNT(`lead_id`), 0) * 100 AS `valid_rate_pct`\nFROM `crm_dw`.`dws_crm_lead_conversion_wide`\nWHERE `is_duplicate` = 0 AND `region_code` = 'CN_EAST'\nGROUP BY `channel_name` LIMIT 1000;",
+            databricks: "SELECT `channel_name`,\n  SUM(`is_valid_lead`) / NULLIF(COUNT(`lead_id`), 0) * 100 AS `valid_rate_pct`\nFROM `crm_prod`.`crm_dw`.`dws_crm_lead_conversion_wide`\nWHERE `is_duplicate` = 0 AND `region_code` = 'CN_EAST'\nGROUP BY `channel_name` LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-27 10:15', actor: '王总监 (管理层管理员)', action: '对执行层开放', note: '允许一线 SDR 与销售日常自查有效线索率。' }
+          ]
+        },
+        {
+          id: 'm_mql_sql',
+          code: 'mql_to_sql_rate',
+          name: 'MQL 转 SQL 转化率',
+          domain: 'lead_conversion',
+          status: 'published',
+          mgmtOpen: true,
+          execOpen: true,
+          owner: '陈思琪',
+          updatedAt: '2026-12-26 14:30',
+          unit: '%',
+          definition: '按线索创建月同期群（Cohort）统计，已转化为合格商机（SQL）的 MQL 占比。',
+          logicalSql: 'CAST(SUM(is_sql) AS FLOAT) / NULLIF(SUM(is_mql), 0)',
+          sqls: {
+            tsql: "SELECT TOP 1000 [channel_name],\n  CAST(SUM([is_sql]) AS FLOAT) / NULLIF(SUM([is_mql]), 0) * 100 AS [mql_sql_rate]\nFROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide]\nWHERE [is_mql] = 1\nGROUP BY [channel_name];",
+            mysql: "SELECT `channel_name`,\n  SUM(`is_sql`) / NULLIF(SUM(`is_mql`), 0) * 100 AS `mql_sql_rate`\nFROM `crm_dw`.`dws_crm_lead_conversion_wide`\nWHERE `is_mql` = 1\nGROUP BY `channel_name` LIMIT 1000;",
+            databricks: "SELECT `channel_name`,\n  SUM(`is_sql`) / NULLIF(SUM(`is_mql`), 0) * 100 AS `mql_sql_rate`\nFROM `crm_prod`.`crm_dw`.`dws_crm_lead_conversion_wide`\nWHERE `is_mql` = 1\nGROUP BY `channel_name` LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-26 14:30', actor: '林致远 (数据分析师)', action: '对管理层与执行层开放', note: '市场与销售周会统一引用口径。' }
+          ]
+        },
+        {
+          id: 'm_channel_roi',
+          code: 'lead_channel_roi',
+          name: '线索渠道 ROI',
+          domain: 'lead_conversion',
+          status: 'verified',
+          mgmtOpen: false,
+          execOpen: false,
+          owner: '陈思琪',
+          updatedAt: '2026-12-29 09:10',
+          unit: '倍',
+          definition: '（渠道归因赢单年化合同额 - 渠道投放成本）÷ 渠道投放成本。',
+          logicalSql: '(SUM(won_acv) - SUM(ad_cost)) / NULLIF(SUM(ad_cost), 0)',
+          sqls: {
+            tsql: "SELECT TOP 1000 [channel_name],\n  CAST((SUM([won_acv]) - SUM([ad_cost])) AS FLOAT) / NULLIF(SUM([ad_cost]), 0) AS [roi]\nFROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide]\nGROUP BY [channel_name]\nORDER BY [roi] DESC;",
+            mysql: "SELECT `channel_name`,\n  (SUM(`won_acv`) - SUM(`ad_cost`)) / NULLIF(SUM(`ad_cost`), 0) AS `roi`\nFROM `crm_dw`.`dws_crm_lead_conversion_wide`\nGROUP BY `channel_name`\nORDER BY `roi` DESC LIMIT 1000;",
+            databricks: "SELECT `channel_name`,\n  (SUM(`won_acv`) - SUM(`ad_cost`)) / NULLIF(SUM(`ad_cost`), 0) AS `roi`\nFROM `crm_prod`.`crm_dw`.`dws_crm_lead_conversion_wide`\nGROUP BY `channel_name`\nORDER BY `roi` DESC LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-29 09:10', actor: '陈思琪 (数据分析师)', action: '试跑验证通过', note: '已完成投放费用分摊核对，待审批后对管理层开放。' }
+          ]
+        },
+        {
+          id: 'm_acv',
+          code: 'opp_avg_acv',
+          name: '客单价 (ACV)',
+          domain: 'opp_funnel',
+          status: 'published',
+          mgmtOpen: true,
+          execOpen: false,
+          owner: '林致远',
+          updatedAt: '2026-12-25 18:00',
+          unit: '万元',
+          definition: '已赢单商机的年化合同金额平均值，剔除退单与 0 元试用单。',
+          logicalSql: "AVG(CASE WHEN stage_code = '5' THEN annual_contract_value END)",
+          sqls: {
+            tsql: "SELECT TOP 1000 [product_line], AVG([annual_contract_value]) / 10000.0 AS [acv_wan]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nWHERE [stage_code] = '5' AND [annual_contract_value] > 0\nGROUP BY [product_line];",
+            mysql: "SELECT `product_line`, AVG(`annual_contract_value`) / 10000.0 AS `acv_wan`\nFROM `crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `stage_code` = '5' AND `annual_contract_value` > 0\nGROUP BY `product_line` LIMIT 1000;",
+            databricks: "SELECT `product_line`, AVG(`annual_contract_value`) / 10000.0 AS `acv_wan`\nFROM `crm_prod`.`crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `stage_code` = '5' AND `annual_contract_value` > 0\nGROUP BY `product_line` LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-25 18:00', actor: '林致远 (数据分析师)', action: '对管理层开放', note: '暂不对执行层展示全大区客单价。' }
+          ]
+        },
+        {
+          id: 'm_unfollowed',
+          code: 'unfollowed_high_intent_cnt',
+          name: '14天未跟进高意向商机数',
+          domain: 'opp_funnel',
+          status: 'published',
+          mgmtOpen: true,
+          execOpen: true,
+          owner: '林致远',
+          updatedAt: '2026-12-28 09:30',
+          unit: '个',
+          definition: '评级为 A/B 且处于进行中阶段、距离上次有效跟进超过 14 天的商机数量。',
+          logicalSql: "COUNT(CASE WHEN opp_grade IN ('A','B') AND unfollowed_days > 14 THEN 1 END)",
+          sqls: {
+            tsql: "SELECT TOP 1000 [opp_owner_name], COUNT(*) AS [stale_cnt]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nWHERE [opp_grade] IN ('A','B') AND [stage_code] IN ('2','3','4') AND DATEDIFF(day, [last_followup_date], GETDATE()) > 14\nGROUP BY [opp_owner_name];",
+            mysql: "SELECT `opp_owner_name`, COUNT(*) AS `stale_cnt`\nFROM `crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `opp_grade` IN ('A','B') AND `stage_code` IN ('2','3','4') AND TIMESTAMPDIFF(DAY, `last_followup_date`, NOW()) > 14\nGROUP BY `opp_owner_name` LIMIT 1000;",
+            databricks: "SELECT `opp_owner_name`, COUNT(*) AS `stale_cnt`\nFROM `crm_prod`.`crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `opp_grade` IN ('A','B') AND `stage_code` IN ('2','3','4') AND DATEDIFF(DAY, `last_followup_date`, CURRENT_DATE()) > 14\nGROUP BY `opp_owner_name` LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-28 09:30', actor: '王总监 (管理层管理员)', action: '对管理层与执行层开放', note: '用于每日商机停滞督办提醒。' }
+          ]
+        },
+        {
+          id: 'm_gross_margin',
+          code: 'sales_gross_margin',
+          name: '销售个人毛利率 (草稿)',
+          domain: 'opp_funnel',
+          status: 'draft',
+          mgmtOpen: false,
+          execOpen: false,
+          owner: '林致远',
+          updatedAt: '2026-12-29 14:22',
+          unit: '%',
+          definition: '内部成本核算试算口径，尚在财务对账阶段，严禁对外开放。',
+          logicalSql: '(SUM(net_rev) - SUM(impl_cost)) / NULLIF(SUM(net_rev), 0)',
+          sqls: {
+            tsql: "-- 草稿 SQL：仅数据分析师可见\nSELECT TOP 1000 [opp_owner_name],\n  CAST((SUM([net_rev]) - SUM([impl_cost])) AS FLOAT) / NULLIF(SUM([net_rev]), 0) * 100 AS [margin_pct]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nWHERE [stage_code] = '5'\nGROUP BY [opp_owner_name];",
+            mysql: "-- 草稿 SQL：仅数据分析师可见\nSELECT `opp_owner_name`,\n  (SUM(`net_rev`) - SUM(`impl_cost`)) / NULLIF(SUM(`net_rev`), 0) * 100 AS `margin_pct`\nFROM `crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `stage_code` = '5'\nGROUP BY `opp_owner_name` LIMIT 1000;",
+            databricks: "-- 草稿 SQL：仅数据分析师可见\nSELECT `opp_owner_name`,\n  (SUM(`net_rev`) - SUM(`impl_cost`)) / NULLIF(SUM(`net_rev`), 0) * 100 AS `margin_pct`\nFROM `crm_prod`.`crm_dw`.`dws_crm_opp_funnel_wide`\nWHERE `stage_code` = '5'\nGROUP BY `opp_owner_name` LIMIT 1000;"
+          },
+          audit: [
+            { time: '2026-12-29 14:22', actor: '林致远 (数据分析师)', action: '新建草稿', note: '等待与财务确认实施成本分摊系数。' }
+          ]
+        }
+      ]
+    };
+
+    const roleMeta = {
+      execution: { label: '执行层', scope: '本人 / 本团队 RLS · 仅开放指标 · 无 SQL', views: ['frame01', 'frame03'] },
+      management: { label: '管理层', scope: '华东大区 RLS · 仅开放指标 · 无 SQL', views: ['frame01', 'frame03'] },
+      analyst: { label: '数据分析师', scope: '全量指标 + SQL 脚本 + 开放授权', views: ['frame02', 'frame03', 'frame04', 'frame05'] }
+    };
+
+    const viewMeta = {
+      frame01: { label: 'Frame 01 · 业务智能问数台', short: '智能问数' },
+      frame02: { label: 'Frame 02 · 分析师 SQL 调试台', short: 'SQL 调试台' },
+      frame03: { label: 'Frame 03 · AI 归因报告中心', short: '归因报告' },
+      frame04: { label: 'Frame 04 · 指标逐个开放中心', short: '指标开放授权' },
+      frame05: { label: 'Frame 05 · 数据源与模型网关', short: '系统与网关' }
+    };
+
+    const llmPresets = {
+      deepseek: { name: 'DeepSeek 公网 (MVP 当前)', url: 'https://api.deepseek.com/v1', chat: 'deepseek-chat', reasoner: 'deepseek-reasoner', privacy: 'metadata_only (零客户明细行出域)' },
+      openai: { name: 'OpenAI (兼容切换)', url: 'https://api.openai.com/v1', chat: 'gpt-4o-mini', reasoner: 'gpt-4o', privacy: 'metadata_only (零客户明细行出域)' },
+      private: { name: '内网私有化 vLLM (远期)', url: 'http://llm-gateway.internal:8000/v1', chat: 'Qwen2.5-32B-Instruct', reasoner: 'DeepSeek-R1-Distill-Qwen-32B', privacy: 'intranet_isolated (100% 不出内网)' }
+    };
+
+    // ---------- Helpers ----------
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function getOpenMetricsForRole(r) {
+      if (r === 'analyst') return state.metrics;
+      if (r === 'management') return state.metrics.filter(m => m.status === 'published' && m.mgmtOpen);
+      return state.metrics.filter(m => m.status === 'published' && m.execOpen);
+    }
+
+    function statusBadge(status) {
+      const map = {
+        published: 'bg-[var(--success)]/15 text-[var(--success)] border-[var(--success)]/30',
+        verified: 'bg-[var(--primary)]/15 text-[var(--primary)] border-[var(--primary)]/30',
+        draft: 'bg-[var(--secondary)] text-[var(--muted-foreground)] border-[var(--border)]'
+      };
+      const label = { published: '已发布', verified: '已验证', draft: '草稿 Draft' }[status] || status;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${map[status] || map.draft}">${label}</span>`;
+    }
+
+    // ---------- Inline SVG Charts (Theme-aware via CSS vars) ----------
+    function renderWinRateChart() {
+      const months = ['6月', '7月', '8月', '9月', '10月', '11月'];
+      const rates = [31.2, 33.8, 32.1, 34.0, 32.6, 28.4];
+      const deals = [118, 129, 121, 148, 151, 142];
+      const w = 520, h = 210, padL = 42, padR = 36, padT = 22, padB = 34;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const maxDeal = 180;
+      const step = plotW / months.length;
+
+      let bars = '', pts = [], labels = '', dots = '';
+      months.forEach((m, i) => {
+        const cx = padL + step * i + step / 2;
+        const bh = (deals[i] / maxDeal) * plotH;
+        const by = padT + plotH - bh;
+        bars += `<rect x="${cx - 14}" y="${by}" width="28" height="${bh}" rx="4" fill="var(--chart-2)" fill-opacity="0.32" />`;
+        const ry = padT + plotH - ((rates[i] - 20) / 20) * plotH;
+        pts.push(`${cx},${ry}`);
+        dots += `<circle cx="${cx}" cy="${ry}" r="4" fill="var(--card)" stroke="var(--chart-1)" stroke-width="2.5" />`;
+        dots += `<text x="${cx}" y="${ry - 9}" text-anchor="middle" font-size="11" fill="var(--foreground)" class="tabular-nums font-medium">${rates[i]}%</text>`;
+        labels += `<text x="${cx}" y="${h - 10}" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">${m}</text>`;
+      });
+
+      return `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-auto" role="img" aria-label="近6个月商机赢单率与关单量趋势">
+          <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="var(--border)" stroke-dasharray="3 3" />
+          <line x1="${padL}" y1="${padT + plotH / 2}" x2="${w - padR}" y2="${padT + plotH / 2}" stroke="var(--border)" stroke-dasharray="3 3" />
+          <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" />
+          <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">40%</text>
+          <text x="${padL - 6}" y="${padT + plotH / 2 + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">30%</text>
+          <text x="${padL - 6}" y="${padT + plotH + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">20%</text>
+          ${bars}
+          <polyline fill="none" stroke="var(--chart-1)" stroke-width="2.5" points="${pts.join(' ')}" />
+          ${dots}
+          ${labels}
+        </svg>
+        <div class="flex items-center justify-end gap-4 text-xs text-[var(--muted-foreground)] mt-1">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></span>赢单率 (%)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block opacity-40" style="background:var(--chart-2)"></span>已关单总量</span>
+        </div>`;
+    }
+
+    function renderChannelRoiChart() {
+      const data = [
+        { name: '行业峰会', roi: 4.2, color: 'var(--chart-3)' },
+        { name: '老客转介绍', roi: 3.8, color: 'var(--chart-3)' },
+        { name: '官网自然流量', roi: 2.9, color: 'var(--chart-1)' },
+        { name: '搜索引擎 SEM', roi: 1.7, color: 'var(--chart-2)' },
+        { name: '信息流投放', roi: 0.6, color: 'var(--warning)' }
+      ];
+      return `<div class="space-y-2.5 py-1">
+        ${data.map(d => `
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-[var(--foreground)]">${d.name}</span>
+              <span class="tabular-nums font-medium text-[var(--foreground)]">${d.roi.toFixed(1)}x</span>
+            </div>
+            <div class="h-2.5 rounded-full bg-[var(--secondary)] overflow-hidden">
+              <div class="h-full rounded-full" style="width:${(d.roi / 4.8) * 100}%; background:${d.color}"></div>
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+    }
+
+    function renderWaterfallChart() {
+      const items = [
+        { label: '10月基准', val: 32.6, base: 0, type: 'base' },
+        { label: '信息流线索', val: -2.1, base: 30.5, type: 'down' },
+        { label: '直销二部', val: -1.3, base: 29.2, type: 'down' },
+        { label: '谈判停滞', val: -0.9, base: 28.3, type: 'down' },
+        { label: '老客增购', val: 0.5, base: 28.3, type: 'up' },
+        { label: '其他波动', val: -0.4, base: 27.9, type: 'down' },
+        { label: '11月实际', val: 28.4, base: 0, type: 'end' }
+      ];
+      const w = 520, h = 215, padL = 38, padR = 14, padT = 24, padB = 38;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const minY = 24, maxY = 35;
+      const yPos = v => padT + plotH - ((v - minY) / (maxY - minY)) * plotH;
+      const step = plotW / items.length;
+
+      const rects = items.map((it, i) => {
+        const x = padL + i * step + 8;
+        const bw = step - 16;
+        let yTop, yBot, color, txt;
+        if (it.type === 'base' || it.type === 'end') {
+          yTop = yPos(it.val); yBot = yPos(minY);
+          color = it.type === 'base' ? 'var(--chart-1)' : 'var(--chart-2)';
+          txt = `${it.val.toFixed(1)}%`;
+        } else {
+          yTop = yPos(it.base + Math.abs(it.val)); yBot = yPos(it.base);
+          color = it.type === 'up' ? 'var(--success)' : 'var(--error)';
+          txt = `${it.val > 0 ? '+' : ''}${it.val.toFixed(1)}`;
+        }
+        return `
+          <rect x="${x}" y="${yTop}" width="${bw}" height="${Math.max(4, yBot - yTop)}" rx="3" fill="${color}" fill-opacity="0.85" />
+          <text x="${x + bw / 2}" y="${yTop - 6}" text-anchor="middle" font-size="11" fill="var(--foreground)" class="tabular-nums font-medium">${txt}</text>
+          <text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">${it.label}</text>`;
+      }).join('');
+
+      return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-auto" role="img" aria-label="Adtributor 多维贡献度瀑布图">
+        <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="var(--border)" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" />
+        <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">35%</text>
+        <text x="${padL - 6}" y="${padT + plotH + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">24%</text>
+        ${rects}
+      </svg>`;
+    }
+
+    function renderFunnelChart() {
+      const stages = [
+        { name: '初步接触 (Discovery)', rate: 100, cnt: 492, delta: '基准' },
+        { name: '需求确认 (Qualified)', rate: 64.2, cnt: 316, delta: '+1.4%' },
+        { name: '方案报价 (Proposal)', rate: 41.8, cnt: 206, delta: '-2.1%' },
+        { name: '商务谈判 (Negotiation)', rate: 28.9, cnt: 142, delta: '-4.8% 瓶颈', warn: true },
+        { name: '已赢单 (Closed Won)', rate: 8.1, cnt: 40, delta: '-4.2%' }
+      ];
+      return `<div class="space-y-3 py-1">
+        ${stages.map(s => `
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-xs gap-2">
+              <span class="text-[var(--foreground)] truncate">${s.name}</span>
+              <span class="flex items-center gap-2 shrink-0 tabular-nums">
+                <span class="text-[var(--muted-foreground)]">${s.cnt} 单</span>
+                <span class="font-semibold text-[var(--foreground)] w-12 text-right">${s.rate}%</span>
+                <span class="px-1.5 py-0.5 rounded text-xs ${s.warn ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--secondary)] text-[var(--muted-foreground)]'}">${s.delta}</span>
+              </span>
+            </div>
+            <div class="h-3 rounded bg-[var(--secondary)] overflow-hidden">
+              <div class="h-full rounded transition-all" style="width:${s.rate}%; background:${s.warn ? 'var(--warning)' : 'var(--chart-1)'}"></div>
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+    }
+
+    function renderForecastChart() {
+      const w = 520, h = 190, padL = 40, padR = 16, padT = 18, padB = 30;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const labels = ['W45', 'W46', 'W47', 'W48', 'W49(预测)', 'W50(预测)', 'W51(预测)', 'W52(预测)'];
+      const actual = [290, 312, 305, 326];
+      const pred = [326, 338, 355, 368, 392];
+      const upper = [326, 358, 382, 405, 438];
+      const lower = [326, 318, 328, 330, 346];
+      const minV = 250, maxV = 460;
+      const x = i => padL + (plotW / (labels.length - 1)) * i;
+      const y = v => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+
+      const actualPts = actual.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+      const predPts = pred.map((v, i) => `${x(i + 3)},${y(v)}`).join(' ');
+      const bandTop = upper.map((v, i) => `${x(i + 3)},${y(v)}`);
+      const bandBot = lower.slice().reverse().map((v, i) => `${x(labels.length - 1 - i)},${y(v)}`);
+      const bandPath = `M ${bandTop.join(' L ')} L ${bandBot.join(' L ')} Z`;
+
+      return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-auto" role="img" aria-label="未来4周商机收入趋势预测">
+        <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="var(--border)" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" />
+        <path d="${bandPath}" fill="var(--chart-2)" fill-opacity="0.18" />
+        <polyline fill="none" stroke="var(--chart-1)" stroke-width="2.5" points="${actualPts}" />
+        <polyline fill="none" stroke="var(--chart-2)" stroke-width="2.5" stroke-dasharray="5 4" points="${predPts}" />
+        ${labels.map((l, i) => `<text x="${x(i)}" y="${h - 8}" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">${l}</text>`).join('')}
+        <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">460万</text>
+        <text x="${padL - 5}" y="${padT + plotH + 4}" text-anchor="end" font-size="10" fill="var(--muted-foreground)">250万</text>
+      </svg>`;
+    }
+
+    // ---------- View Renderers ----------
+    function renderHeader() {
+      document.querySelectorAll('.role-btn').forEach(btn => {
+        const active = btn.dataset.role === state.role;
+        btn.className = `role-btn px-2.5 py-1 rounded-md transition whitespace-nowrap text-xs font-medium ${active ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`;
+      });
+      document.getElementById('role-scope-badge').textContent = roleMeta[state.role].scope;
+
+      const allowed = roleMeta[state.role].views;
+      if (!allowed.includes(state.activeView)) state.activeView = allowed[0];
+
+      document.getElementById('main-nav').innerHTML = allowed.map(v => {
+        const active = state.activeView === v;
+        return `<button onclick="setView('${v}')" class="px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap border transition ${active ? 'bg-[var(--primary)]/10 text-[var(--primary)] border-[var(--primary)]/30' : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'}">${viewMeta[v].label}</button>`;
+      }).join('');
+    }
+
+    function renderFrame01(effectiveRole) {
+      const openMetrics = getOpenMetricsForRole(effectiveRole);
+      const roleLabel = roleMeta[effectiveRole].label;
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Left Sidebar -->
+          <aside class="lg:col-span-3 space-y-3">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3">
+              <button onclick="resetChat()" class="w-full py-2 px-3 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium hover:opacity-90 transition">+ 新建智能问数对话</button>
+              <div class="space-y-1.5">
+                <div class="text-xs font-medium text-[var(--muted-foreground)]">历史会话</div>
+                <div class="px-2.5 py-1.5 rounded-md bg-[var(--secondary)] text-xs text-[var(--foreground)] font-medium truncate">Q4 漏斗转化分析</div>
+                <div class="px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] text-xs text-[var(--muted-foreground)] truncate cursor-pointer" onclick="askSample('线索渠道 ROI 对比')">线索渠道 ROI 对比</div>
+              </div>
+              <div class="border-t border-[var(--border)] pt-3 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-[var(--foreground)]">当前可用指标</span>
+                  <span class="text-xs px-1.5 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)] tabular-nums">${openMetrics.length} 个已开放</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${openMetrics.length ? openMetrics.map(m => `<button onclick="askSample('查询${m.name}近6个月趋势')" class="text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] text-[var(--foreground)] transition">${escapeHtml(m.name)}</button>`).join('') : `<div class="text-xs text-[var(--muted-foreground)]">暂无已开放指标</div>`}
+                </div>
+                <p class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-1">仅展示数据分析师已向「${roleLabel}」逐个开放的指标；底层表名与 SQL 脚本已物理隐藏。</p>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Chat Workspace -->
+          <section class="lg:col-span-9 flex flex-col gap-3">
+            ${state.chatHistory.map(msg => {
+              const metric = state.metrics.find(m => m.code === msg.metricCode);
+              const isBlocked = msg.chartType === 'blocked' || (effectiveRole !== 'analyst' && metric && !openMetrics.some(o => o.code === metric.code));
+              return `
+                <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="text-sm font-medium text-[var(--foreground)]">问：${escapeHtml(msg.question)}</div>
+                    <span class="text-xs text-[var(--muted-foreground)] shrink-0 tabular-nums">${msg.latency}</span>
+                  </div>
+                  ${isBlocked ? `
+                    <div class="rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/10 p-3.5 space-y-2">
+                      <div class="flex items-center gap-2 text-xs font-semibold text-[var(--warning)]">
+                        <span>🔒 指标尚未对「${roleLabel}」开放</span>
+                      </div>
+                      <p class="text-xs text-[var(--foreground)] leading-relaxed">
+                        「${escapeHtml(metric ? metric.name : msg.question)}」当前未在您的授权指标白名单内，系统已在服务端自动拦截，不会越权访问底层表。
+                      </p>
+                      <button onclick="showToast('已提交开放申请至 CRM 数据分析师待办队列')" class="text-xs px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[var(--foreground)] transition">申请开放该指标</button>
+                    </div>
+                  ` : `
+                    <div class="rounded-lg bg-[var(--content)] border border-[var(--border)] px-3 py-2 text-xs text-[var(--foreground)] leading-relaxed">
+                      <strong>核心结论：</strong>${escapeHtml(msg.summary || `${metric ? metric.name : '该指标'} 统计完成，华东大区数据已按当前权限自动过滤。`)}
+                    </div>
+                    <div class="rounded-lg border border-[var(--border)] p-3 bg-[var(--card)]">
+                      ${msg.metricCode === 'lead_channel_roi' ? renderChannelRoiChart() : renderWinRateChart()}
+                    </div>
+                    <!-- Business Definition Card (NO SQL!) -->
+                    <div class="rounded-lg border border-[var(--primary)]/25 bg-[var(--primary)]/5 p-3 space-y-1 text-xs">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-semibold text-[var(--primary)]">业务口径说明卡（已屏蔽底层 SQL）</span>
+                        <span class="text-[var(--muted-foreground)]">数据更新：2026-12-29 T+1</span>
+                      </div>
+                      <div class="text-[var(--foreground)]"><strong>指标：</strong>${escapeHtml(metric ? metric.name : '商机赢单率')} · <strong>定义：</strong>${escapeHtml(metric ? metric.definition : '已赢单商机数 ÷ (已赢单 + 已输单)')}</div>
+                      <div class="text-[var(--muted-foreground)]"><strong>权限范围：</strong>${roleMeta[effectiveRole].scope}</div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                      <button onclick="markFeedback('${msg.id}','up')" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] ${msg.feedback==='up'?'bg-[var(--success)]/15 text-[var(--success)] border-[var(--success)]/40':'hover:bg-[var(--secondary)] text-[var(--muted-foreground)]'}">👍 有用</button>
+                      <button onclick="markFeedback('${msg.id}','down')" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] ${msg.feedback==='down'?'bg-[var(--error)]/15 text-[var(--error)] border-[var(--error)]/40':'hover:bg-[var(--secondary)] text-[var(--muted-foreground)]'}">👎 口径有疑问</button>
+                      <button onclick="setView('frame03')" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)] text-[var(--link)]">追问：查看归因瀑布图 →</button>
+                    </div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+
+            <!-- Input Box -->
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col sm:flex-row gap-2">
+              <input id="chat-input" type="text" placeholder="输入自然语言问题，例如：各渠道上月线索 ROI 对比 或 销售个人毛利率..." class="flex-1 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--content)] px-3 py-2 text-xs text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]" />
+              <div class="flex gap-2 shrink-0">
+                <button onclick="askSample('线索渠道 ROI 对比')" class="px-2.5 py-2 rounded-lg border border-[var(--border)] text-xs text-[var(--muted-foreground)] hover:bg-[var(--secondary)] whitespace-nowrap">试测未开放指标</button>
+                <button onclick="submitChat()" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium hover:opacity-90 whitespace-nowrap">发送</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderFrame02() {
+      // If analyst toggles preview mode to management or execution, show EXACTLY Frame 01!
+      const previewBanner = `
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-semibold text-[var(--foreground)]">模拟视角预览：</span>
+            <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--content)] p-0.5">
+              ${['analyst','management','execution'].map(r => `
+                <button onclick="setAnalystPreview('${r}')" class="px-2.5 py-1 rounded-md font-medium transition ${state.analystPreviewAs===r?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">${roleMeta[r].label}</button>
+              `).join('')}
+            </div>
+          </div>
+          <span class="text-[var(--muted-foreground)]">模型网关：<strong class="text-[var(--foreground)]">${llmPresets[state.llmPreset].chat}</strong> · <span class="text-[var(--success)]">零客户明细出域</span></span>
+        </div>
+      `;
+
+      if (state.analystPreviewAs !== 'analyst') {
+        return `<div class="space-y-3">${previewBanner}${renderFrame01(state.analystPreviewAs)}</div>`;
+      }
+
+      const activeMetric = state.metrics[0];
+      return `
+        <div class="space-y-3">
+          ${previewBanner}
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <aside class="lg:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3">
+              <div class="text-xs font-semibold text-[var(--foreground)]">全量指标资产 (${state.metrics.length} 含草稿)</div>
+              <div class="space-y-1.5">
+                ${state.metrics.map(m => `
+                  <button onclick="openMetricDrawer('${m.id}','sql')" class="w-full text-left px-2.5 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] bg-[var(--content)] transition">
+                    <div class="flex items-center justify-between gap-1">
+                      <span class="text-xs font-medium text-[var(--foreground)] truncate">${escapeHtml(m.name)}</span>
+                      ${statusBadge(m.status)}
+                    </div>
+                    <div class="sql-code text-xs text-[var(--muted-foreground)] mt-0.5 truncate">${m.code}</div>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">线上反馈待办</span>
+                <span class="px-2 py-0.5 rounded-full bg-[var(--warning)]/15 text-[var(--warning)] font-medium tabular-nums">${state.feedbackCount} 条 👎</span>
+              </div>
+            </aside>
+
+            <section class="lg:col-span-9 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-sm font-semibold text-[var(--foreground)]">调试提问：华东大区上月商机赢单率环比变化如何？</div>
+                  <div class="text-xs text-[var(--muted-foreground)] mt-0.5">命中指标：<code class="sql-code">${activeMetric.code}</code> · 管理层 ${activeMetric.mgmtOpen ? '✅ 已开放' : '🔒 未开放'} · 执行层 ${activeMetric.execOpen ? '✅ 已开放' : '🔒 未开放'}</div>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                  <button onclick="showToast('已收录当前问题与 SQL 为 Golden SQL 样本')" class="text-xs px-3 py-1.5 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)] text-[var(--foreground)]">收录 Golden SQL</button>
+                  <button onclick="setView('frame04')" class="text-xs px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90">去开放给管理/执行层 →</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div class="rounded-lg border border-[var(--border)] p-3 space-y-2 bg-[var(--content)]">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-medium text-[var(--foreground)]">可视化预览</span>
+                    <span class="text-[var(--muted-foreground)] tabular-nums">耗时 1.42s · AST RLS 已注入</span>
+                  </div>
+                  <div class="rounded-lg bg-[var(--card)] border border-[var(--border)] p-2">
+                    ${renderWinRateChart()}
+                  </div>
+                </div>
+
+                <div class="rounded-lg border border-[var(--border)] p-3 space-y-2 bg-[var(--content)] flex flex-col">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-medium text-[var(--foreground)]">SQL 脚本与三方言转译 (SQLGlot)</span>
+                    <div class="inline-flex rounded-md border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
+                      ${[['tsql','T-SQL'],['mysql','MySQL'],['databricks','Databricks']].map(([k,l]) => `
+                        <button onclick="setDialect('${k}')" class="px-2 py-0.5 rounded ${state.selectedDialect===k?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <pre class="sql-code text-xs leading-relaxed p-3 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--code-foreground)] overflow-x-auto flex-1">${escapeHtml(activeMetric.sqls[state.selectedDialect])}</pre>
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-[var(--success)]">✓ 只读校验通过 · 防整数截断 · RLS region_code='CN_EAST'</span>
+                    <button onclick="copyText(state.metrics[0].sqls[state.selectedDialect])" class="text-[var(--link)] hover:underline">复制 SQL</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFrame03() {
+      const kpis = [
+        { title: '商机赢单率', val: '28.4%', delta: '-4.2 pt', good: false, sub: '环比上月 32.6%' },
+        { title: '有效线索率', val: '61.8%', delta: '+2.3 pt', good: true, sub: '剔除重复/空号' },
+        { title: 'MQL → SQL 转化率', val: '34.5%', delta: '-1.8 pt', good: false, sub: '同期群 Cohort' },
+        { title: '预测下月关单额', val: '1,280 万', delta: '+6.4%', good: true, sub: '80% 置信区间' }
+      ];
+      return `
+        <div class="space-y-4">
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--content)] p-0.5">
+                <button onclick="state.reportTemplate='funnel';render()" class="px-2.5 py-1 rounded-md font-medium ${state.reportTemplate==='funnel'?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)]'}">销售漏斗转化周报</button>
+                <button onclick="state.reportTemplate='roi';render()" class="px-2.5 py-1 rounded-md font-medium ${state.reportTemplate==='roi'?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)]'}">线索渠道 ROI 月报</button>
+              </div>
+              <select onchange="state.reportRegion=this.value;render()" class="rounded-lg border border-[var(--border)] bg-[var(--content)] px-2.5 py-1 text-xs text-[var(--foreground)]">
+                <option ${state.reportRegion==='华东大区'?'selected':''}>华东大区</option>
+                <option ${state.reportRegion==='全国汇总'?'selected':''}>全国汇总</option>
+              </select>
+              <span class="text-[var(--muted-foreground)]">周期：2026 年 11 月</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="regenReport()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium hover:opacity-90">${state.reportLoading ? '沙箱计算中...' : '一键重新生成'}</button>
+              <button onclick="showToast('已生成脱敏 PDF 报告预览任务')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs text-[var(--foreground)] hover:bg-[var(--secondary)]">导出 PDF</button>
+            </div>
+          </div>
+
+          <!-- KPI Row -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            ${kpis.map(k => `
+              <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-1">
+                <div class="text-xs text-[var(--muted-foreground)]">${k.title}</div>
+                <div class="flex items-baseline justify-between gap-2 flex-wrap">
+                  <span class="text-xl font-bold tabular-nums text-[var(--foreground)]">${k.val}</span>
+                  <span class="text-xs font-medium px-1.5 py-0.5 rounded-full tabular-nums ${k.good ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">${k.delta}</span>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)]">${k.sub}</div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Charts Row 1 -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-semibold text-[var(--foreground)]">Adtributor 多维贡献度归因瀑布图</h3>
+                <span class="text-xs text-[var(--muted-foreground)]">解释 -4.2% 成因</span>
+              </div>
+              ${renderWaterfallChart()}
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-semibold text-[var(--foreground)]">销售漏斗各阶段转化与瓶颈定位</h3>
+                <span class="text-xs text-[var(--warning)] font-medium">瓶颈：商务谈判</span>
+              </div>
+              ${renderFunnelChart()}
+            </div>
+          </div>
+
+          <!-- Charts Row 2 -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
+              <h3 class="text-sm font-semibold text-[var(--foreground)]">商机收入趋势预测（含 80% 置信区间）</h3>
+              ${renderForecastChart()}
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2.5">
+              <h3 class="text-sm font-semibold text-[var(--foreground)]">AI 可执行行动建议清单</h3>
+              <div class="space-y-2 text-xs">
+                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] flex gap-2.5">
+                  <span class="px-1.5 py-0.5 h-fit rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold shrink-0">P0</span>
+                  <div><strong>缩减低效信息流投放预算 20%</strong>：该渠道本月拉低赢单率 2.1 pt（ROI 仅 0.6x），建议转移至老客转介绍与行业峰会。</div>
+                </div>
+                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] flex gap-2.5">
+                  <span class="px-1.5 py-0.5 h-fit rounded bg-[var(--warning)]/15 text-[var(--warning)] font-semibold shrink-0">P1</span>
+                  <div><strong>督办 14 天未跟进的 18 个高意向商机</strong>：集中在华东直销二部「商务谈判」阶段，预计可挽回约 210 万元商机池。</div>
+                </div>
+                <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] flex gap-2.5">
+                  <span class="px-1.5 py-0.5 h-fit rounded bg-[var(--primary)]/15 text-[var(--primary)] font-semibold shrink-0">P2</span>
+                  <div><strong>复盘老客增购高赢单话术</strong>：老客增购贡献 +0.5 pt 正向拉动，建议下周组织销冠经验同步。</div>
+                </div>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">
+                计算来源：本地隔离 Python 归因沙箱 · 隐私状态：公网模型仅接收匿名聚合摘要 JSON
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSwitch(checked, disabled, onclickExpr) {
+      return `
+        <button type="button" ${disabled ? 'disabled title="草稿指标需先试跑验证通过后方可开放"' : ''} onclick="${onclickExpr}"
+          class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition ${disabled ? 'opacity-40 cursor-not-allowed bg-[var(--secondary)]' : checked ? 'bg-[var(--success)] cursor-pointer' : 'bg-[var(--border)] cursor-pointer'}">
+          <span class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition ${checked ? 'translate-x-4' : 'translate-x-1'}"></span>
+        </button>`;
+    }
+
+    function renderFrame04() {
+      const total = state.metrics.length;
+      const drafts = state.metrics.filter(m => m.status === 'draft').length;
+      const mgmtCnt = state.metrics.filter(m => m.status === 'published' && m.mgmtOpen).length;
+      const execCnt = state.metrics.filter(m => m.status === 'published' && m.execOpen).length;
+
+      const filtered = state.metrics.filter(m => {
+        if (state.domainFilter !== 'all' && m.domain !== state.domainFilter) return false;
+        if (state.statusFilter !== 'all' && m.status !== state.statusFilter) return false;
+        if (state.searchQuery && !(`${m.name} ${m.code}`.toLowerCase().includes(state.searchQuery.toLowerCase()))) return false;
+        return true;
+      });
+
+      return `
+        <div class="space-y-4">
+          <!-- Counters -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-xs text-[var(--muted-foreground)]">总指标资产</div>
+              <div class="text-2xl font-bold tabular-nums mt-1">${total}</div>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-xs text-[var(--muted-foreground)]">草稿待验证</div>
+              <div class="text-2xl font-bold tabular-nums mt-1 text-[var(--warning)]">${drafts}</div>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-xs text-[var(--muted-foreground)]">已对管理层开放</div>
+              <div class="text-2xl font-bold tabular-nums mt-1 text-[var(--primary)]">${mgmtCnt}</div>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-xs text-[var(--muted-foreground)]">已对执行层开放</div>
+              <div class="text-2xl font-bold tabular-nums mt-1 text-[var(--success)]">${execCnt}</div>
+            </div>
+          </div>
+
+          <!-- Toolbar + Table -->
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <div class="p-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                <input type="text" value="${escapeHtml(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" placeholder="搜索指标名称或编码..." class="w-full sm:w-56 rounded-lg border border-[var(--border)] bg-[var(--content)] px-3 py-1.5 text-xs focus:outline-none focus:border-[var(--primary)]" />
+                <select onchange="state.domainFilter=this.value;render()" class="rounded-lg border border-[var(--border)] bg-[var(--content)] px-2.5 py-1.5 text-xs">
+                  <option value="all" ${state.domainFilter==='all'?'selected':''}>全部主题宽表</option>
+                  <option value="opp_funnel" ${state.domainFilter==='opp_funnel'?'selected':''}>opp_funnel (商机漏斗)</option>
+                  <option value="lead_conversion" ${state.domainFilter==='lead_conversion'?'selected':''}>lead_conversion (线索转化)</option>
+                </select>
+                <select onchange="state.statusFilter=this.value;render()" class="rounded-lg border border-[var(--border)] bg-[var(--content)] px-2.5 py-1.5 text-xs">
+                  <option value="all" ${state.statusFilter==='all'?'selected':''}>全部状态</option>
+                  <option value="published" ${state.statusFilter==='published'?'selected':''}>已发布</option>
+                  <option value="verified" ${state.statusFilter==='verified'?'selected':''}>已验证</option>
+                  <option value="draft" ${state.statusFilter==='draft'?'selected':''}>草稿 Draft</option>
+                </select>
+              </div>
+              <button onclick="showToast('已同步 Git semantic_models/crm/*.yaml 最新定义')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs hover:bg-[var(--secondary)] whitespace-nowrap">同步 Git YAML</button>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-[var(--content)] border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                    <th class="px-4 py-2.5 font-medium">指标名称 / 编码</th>
+                    <th class="px-3 py-2.5 font-medium">宽表主题</th>
+                    <th class="px-3 py-2.5 font-medium">状态</th>
+                    <th class="px-3 py-2.5 font-medium text-center">开放给管理层</th>
+                    <th class="px-3 py-2.5 font-medium text-center">开放给执行层</th>
+                    <th class="px-3 py-2.5 font-medium">负责人 / 更新</th>
+                    <th class="px-4 py-2.5 font-medium text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${filtered.map(m => {
+                    const isDraft = m.status === 'draft';
+                    return `
+                      <tr class="hover:bg-[var(--content)]/60 transition">
+                        <td class="px-4 py-3">
+                          <div class="font-medium text-[var(--foreground)]">${escapeHtml(m.name)}</div>
+                          <div class="sql-code text-[var(--muted-foreground)]">${m.code}</div>
+                        </td>
+                        <td class="px-3 py-3 sql-code text-[var(--muted-foreground)]">${m.domain}</td>
+                        <td class="px-3 py-3">${statusBadge(m.status)}</td>
+                        <td class="px-3 py-3 text-center">${renderSwitch(m.mgmtOpen, isDraft, `toggleRelease('${m.id}','mgmt')`)}</td>
+                        <td class="px-3 py-3 text-center">${renderSwitch(m.execOpen, isDraft, `toggleRelease('${m.id}','exec')`)}</td>
+                        <td class="px-3 py-3 text-[var(--muted-foreground)] tabular-nums">
+                          <div>${m.owner}</div><div>${m.updatedAt}</div>
+                        </td>
+                        <td class="px-4 py-3 text-right whitespace-nowrap">
+                          <button onclick="openMetricDrawer('${m.id}','sql')" class="px-2.5 py-1 rounded border border-[var(--border)] hover:border-[var(--primary)] text-[var(--primary)] mr-1">SQL 脚本</button>
+                          <button onclick="openMetricDrawer('${m.id}','audit')" class="px-2.5 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)] text-[var(--foreground)]">审计</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="px-4 py-2.5 bg-[var(--content)] border-t border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+              💡 提示：直接拨动上方开关后，切换顶部全局角色到「管理层」或「执行层」，可在 Frame 01 实时看到可用指标白名单同步变化！草稿指标需先点击「SQL 脚本 → 试跑验证通过」才能解锁开放。
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFrame05() {
+      const p = llmPresets[state.llmPreset];
+      return `
+        <div class="space-y-4">
+          <!-- Data Sources -->
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+            <h3 class="text-sm font-semibold text-[var(--foreground)]">业务数据源与 SQL 方言绑定</h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="rounded-xl border border-[var(--success)]/40 bg-[var(--content)] p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold">SQL Server 2022</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)]">主用 · 已连接</span>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] space-y-1">
+                  <div>方言：<code class="sql-code">tsql</code> · 强制只读副本 + RCSI</div>
+                  <div>保护：自动 <code class="sql-code">TOP 1000</code> + 防整数截断</div>
+                </div>
+                <button onclick="pingDb('SQL Server 2022')" class="text-xs px-3 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">${state.dbTesting==='SQL Server 2022'?'测试中...':'测试连接'}</button>
+              </div>
+              <div class="rounded-xl border border-[var(--success)]/40 bg-[var(--content)] p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold">MySQL 8.0</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)]">并行 · 已连接</span>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] space-y-1">
+                  <div>方言：<code class="sql-code">mysql</code> · 只读分析视图</div>
+                  <div>保护：<code class="sql-code">MAX_EXECUTION_TIME(15000)</code></div>
+                </div>
+                <button onclick="pingDb('MySQL 8.0')" class="text-xs px-3 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">${state.dbTesting==='MySQL 8.0'?'测试中...':'测试连接'}</button>
+              </div>
+              <div class="rounded-xl border border-dashed border-[var(--border)] bg-[var(--content)]/50 p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-semibold text-[var(--muted-foreground)]">Databricks SQL</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--muted-foreground)]">未来预留</span>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] space-y-1">
+                  <div>方言：<code class="sql-code">databricks</code> · Unity Catalog 就绪</div>
+                  <div>接入后 60+ YAML 语义指标零重写</div>
+                </div>
+                <button onclick="showToast('已打开 Databricks 绑定配置模板（Phase 3 启用）')" class="text-xs px-3 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">查看预留配置</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- LLM Gateway -->
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-[var(--foreground)]">大模型网关配置（OpenAI-Compatible 兼容模式）</h3>
+              <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--content)] p-0.5 text-xs">
+                ${[['deepseek','DeepSeek 公网'],['openai','OpenAI'],['private','内网私有化']].map(([k,l]) => `
+                  <button onclick="state.llmPreset='${k}';render();showToast('已切换预设：${llmPresets[k].name}')" class="px-2.5 py-1 rounded-md font-medium ${state.llmPreset===k?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div class="space-y-1"><label class="text-[var(--muted-foreground)]">LLM_BASE_URL</label><div class="sql-code p-2 rounded-lg border border-[var(--border)] bg-[var(--content)] truncate">${p.url}</div></div>
+              <div class="space-y-1"><label class="text-[var(--muted-foreground)]">PRIVACY_MODE</label><div class="sql-code p-2 rounded-lg border border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)] truncate">${p.privacy}</div></div>
+              <div class="space-y-1"><label class="text-[var(--muted-foreground)]">快通道模型 (Chat / S2SQL)</label><div class="sql-code p-2 rounded-lg border border-[var(--border)] bg-[var(--content)]">${p.chat}</div></div>
+              <div class="space-y-1"><label class="text-[var(--muted-foreground)]">慢通道模型 (归因规划 / 总结)</label><div class="sql-code p-2 rounded-lg border border-[var(--border)] bg-[var(--content)]">${p.reasoner}</div></div>
+            </div>
+            <button onclick="testLlm()" class="text-xs px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90">${state.llmTesting ? '探测连通性中...' : '连通性探活测试'}</button>
+          </div>
+
+          <!-- RLS Table -->
+          <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
+            <h3 class="text-sm font-semibold text-[var(--foreground)]">组织架构行级权限（RLS）映射简表</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead><tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]"><th class="py-2">角色层级</th><th class="py-2">AST 强制注入条件</th><th class="py-2">SQL 脚本可见性</th></tr></thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  <tr><td class="py-2 font-medium">数据分析师 (analyst)</td><td class="py-2 sql-code">无限制 / 可模拟任意大区</td><td class="py-2 text-[var(--success)]">完全可见 + 可编辑</td></tr>
+                  <tr><td class="py-2 font-medium">管理层 (management)</td><td class="py-2 sql-code">AND region_code IN (:jwt_regions)</td><td class="py-2 text-[var(--error)]">API 物理剥离屏蔽</td></tr>
+                  <tr><td class="py-2 font-medium">执行层 (execution)</td><td class="py-2 sql-code">AND owner_user_id = :jwt_user_id</td><td class="py-2 text-[var(--error)]">API 物理剥离屏蔽</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDrawer() {
+      const m = state.metrics.find(x => x.id === state.drawerMetricId);
+      const backdrop = document.getElementById('drawer-backdrop');
+      const drawer = document.getElementById('metric-drawer');
+      if (!m) {
+        backdrop.classList.add('hidden');
+        drawer.classList.add('hidden');
+        return;
+      }
+      backdrop.classList.remove('hidden');
+      drawer.classList.remove('hidden');
+
+      document.getElementById('drawer-content').innerHTML = `
+        <div class="p-4 border-b border-[var(--border)] flex items-start justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-semibold">${escapeHtml(m.name)}</h3>
+              ${statusBadge(m.status)}
+            </div>
+            <div class="sql-code text-xs text-[var(--muted-foreground)] mt-0.5">${m.code} · ${m.domain}</div>
+          </div>
+          <button onclick="closeDrawer()" class="text-xs px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)]">关闭</button>
+        </div>
+        <div class="flex border-b border-[var(--border)] px-4 gap-4 text-xs">
+          ${[['definition','业务口径定义'],['sql','SQL 脚本与多方言'],['audit','授权审计时间轴']].map(([k,l]) => `
+            <button onclick="state.drawerTab='${k}';renderDrawer()" class="py-2.5 border-b-2 font-medium transition ${state.drawerTab===k?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">${l}</button>
+          `).join('')}
+        </div>
+        <div class="p-4 overflow-y-auto flex-1 space-y-4 text-xs">
+          ${state.drawerTab === 'definition' ? `
+            <div class="space-y-1.5">
+              <div class="font-medium text-[var(--muted-foreground)]">面向管理层/执行层展示的业务定义（不含任何表名/SQL）</div>
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] leading-relaxed">${escapeHtml(m.definition)}</div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+                <div class="text-[var(--muted-foreground)]">管理层可见</div>
+                <div class="font-semibold mt-1">${m.mgmtOpen ? '✅ 已开放' : '🔒 未开放'}</div>
+              </div>
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+                <div class="text-[var(--muted-foreground)]">执行层可见</div>
+                <div class="font-semibold mt-1">${m.execOpen ? '✅ 已开放' : '🔒 未开放'}</div>
+              </div>
+            </div>
+          ` : state.drawerTab === 'sql' ? `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[var(--muted-foreground)]">方言预览（SQLGlot 转译）</span>
+              <div class="inline-flex rounded-md border border-[var(--border)] bg-[var(--content)] p-0.5">
+                ${[['tsql','T-SQL'],['mysql','MySQL'],['databricks','Databricks']].map(([k,l]) => `
+                  <button onclick="state.selectedDialect='${k}';renderDrawer()" class="px-2 py-0.5 rounded ${state.selectedDialect===k?'bg-[var(--primary)] text-[var(--primary-foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>
+                `).join('')}
+              </div>
+            </div>
+            <pre class="sql-code p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--code-foreground)] overflow-x-auto leading-relaxed">${escapeHtml(m.sqls[state.selectedDialect])}</pre>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="verifyDraftMetric('${m.id}')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90">${m.status==='draft'?'试跑验证通过并解锁开放开关':'重新试跑验证'}</button>
+              <button onclick="copyText(state.metrics.find(x=>x.id==='${m.id}').sqls[state.selectedDialect])" class="px-3 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]">复制 SQL</button>
+            </div>
+          ` : `
+            <div class="space-y-2.5">
+              ${m.audit.map(a => `
+                <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold text-[var(--foreground)]">${escapeHtml(a.action)}</span>
+                    <span class="text-[var(--muted-foreground)] tabular-nums">${a.time}</span>
+                  </div>
+                  <div class="text-[var(--muted-foreground)]">${escapeHtml(a.actor)}</div>
+                  <div class="text-[var(--foreground)]">${escapeHtml(a.note)}</div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // ---------- Actions ----------
+    function render() {
+      renderHeader();
+      const c = document.getElementById('view-container');
+      if (state.activeView === 'frame01') c.innerHTML = renderFrame01(state.role);
+      else if (state.activeView === 'frame02') c.innerHTML = renderFrame02();
+      else if (state.activeView === 'frame03') c.innerHTML = renderFrame03();
+      else if (state.activeView === 'frame04') c.innerHTML = renderFrame04();
+      else if (state.activeView === 'frame05') c.innerHTML = renderFrame05();
+    }
+
+    function setRole(r) {
+      state.role = r;
+      if (!roleMeta[r].views.includes(state.activeView)) {
+        state.activeView = roleMeta[r].views[0];
+      }
+      render();
+      showToast(`已切换至「${roleMeta[r].label}」视角`);
+    }
+
+    function setView(v) { state.activeView = v; render(); }
+    function setAnalystPreview(r) { state.analystPreviewAs = r; render(); }
+    function setDialect(d) { state.selectedDialect = d; render(); }
+
+    function toggleRelease(id, target) {
+      const m = state.metrics.find(x => x.id === id);
+      if (!m || m.status === 'draft') return;
+      if (target === 'mgmt') m.mgmtOpen = !m.mgmtOpen;
+      else m.execOpen = !m.execOpen;
+      m.status = (m.mgmtOpen || m.execOpen) ? 'published' : 'verified';
+      const now = '2026-12-29 ' + new Date().toTimeString().slice(0,5);
+      const label = target === 'mgmt' ? (m.mgmtOpen ? '对管理层开放' : '撤回管理层权限') : (m.execOpen ? '对执行层开放' : '撤回执行层权限');
+      m.updatedAt = now;
+      m.audit.unshift({ time: now, actor: '林致远 (数据分析师)', action: label, note: '通过指标授权中心开关实时变更。' });
+      render();
+      showToast(`已更新「${m.name}」：${label}`);
+    }
+
+    function verifyDraftMetric(id) {
+      const m = state.metrics.find(x => x.id === id);
+      if (!m) return;
+      if (m.status === 'draft') m.status = 'verified';
+      m.audit.unshift({ time: '2026-12-29 ' + new Date().toTimeString().slice(0,5), actor: '林致远 (数据分析师)', action: '试跑验证通过', note: 'SQLGlot 多方言校验通过，已解锁角色开放开关。' });
+      render();
+      renderDrawer();
+      showToast(`「${m.name}」试跑验证通过，现在可逐个开放给管理层/执行层`);
+    }
+
+    function openMetricDrawer(id, tab) { state.drawerMetricId = id; state.drawerTab = tab || 'definition'; renderDrawer(); }
+    function closeDrawer() { state.drawerMetricId = null; renderDrawer(); }
+
+    function askSample(q) {
+      const code = q.includes('ROI') ? 'lead_channel_roi' : q.includes('毛利') ? 'sales_gross_margin' : 'opp_win_rate';
+      state.chatHistory.unshift({
+        id: 'm_' + Date.now(),
+        question: q,
+        metricCode: code,
+        chartType: code === 'sales_gross_margin' ? 'blocked' : 'chart',
+        summary: code === 'lead_channel_roi' ? '近 30 天渠道 ROI 最高为行业峰会 (4.2x) 与老客转介绍 (3.8x)，信息流投放偏低 (0.6x)。' : '已按当前角色数据权限与统一语义口径完成计算。',
+        latency: '1.18s',
+        feedback: null
+      });
+      render();
+    }
+
+    function submitChat() {
+      const inp = document.getElementById('chat-input');
+      const v = inp ? inp.value.trim() : '';
+      if (!v) return;
+      askSample(v);
+      inp.value = '';
+    }
+
+    function resetChat() {
+      state.chatHistory = [state.chatHistory[0]];
+      render();
+      showToast('已新建对话会话');
+    }
+
+    function markFeedback(id, type) {
+      const msg = state.chatHistory.find(x => x.id === id);
+      if (msg) msg.feedback = type;
+      if (type === 'down') state.feedbackCount += 1;
+      render();
+      showToast(type === 'up' ? '已记录正向反馈，进入 Golden SQL 候选池' : '已推送纠偏待办至数据分析师队列');
+    }
+
+    function regenReport() {
+      state.reportLoading = true; render();
+      setTimeout(() => { state.reportLoading = false; render(); showToast('本地 Python 归因沙箱已重新生成最新报告'); }, 700);
+    }
+
+    function pingDb(name) {
+      state.dbTesting = name; render();
+      setTimeout(() => { state.dbTesting = null; render(); showToast(`${name} 只读副本连通正常（延迟 24ms）`); }, 600);
+    }
+
+    function testLlm() {
+      state.llmTesting = true; render();
+      setTimeout(() => { state.llmTesting = false; render(); showToast(`${llmPresets[state.llmPreset].name} 探活成功（TTFT 420ms）`); }, 600);
+    }
+
+    function copyText(txt) {
+      navigator.clipboard?.writeText(txt).then(() => showToast('SQL 已复制到剪贴板')).catch(() => showToast('请手动选中代码复制'));
+    }
+
+    document.querySelectorAll('.role-btn').forEach(btn => btn.addEventListener('click', () => setRole(btn.dataset.role)));
+    render();
+  </script>
+</body>
+</html>
