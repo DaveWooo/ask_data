@@ -1,0 +1,9 @@
+[project]
+name = "askdata-api"
+version = "0.6.0"
+description = "AskData CRM ChatBI FastAPI + SQLGlot Zero-Trust Multi-Dialect Backend"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

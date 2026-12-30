@@ -55,7 +55,15 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
-### v0.5.0 — 全站页面互联可点击改造与路由链接完整性单测
+### v0.6.0 — FastAPI + SQLGlot Python 后端骨架与 pytest 单元测试落地
+- **后端目录 (`apps/api/`)**：补齐架构蓝图中的 Python 后端工程：
+  - `askdata_api/security_gateway.py`：基于真实 **SQLGlot AST** 的四级零信任多方言安全网关（单条只读校验、表/列白名单、括号防 `OR` 绕过 RLS 注入、`tsql` / `mysql` / `databricks` 转译、PII 脱敏与非分析师 DTO 递归剥离 SQL）。
+  - `askdata_api/semantic_loader.py`：直接加载共享 `semantic_models/crm/*.yaml` 仓库，支持同义词与 Pre-RAG 角色硬过滤。
+  - `askdata_api/analytics.py`：确定性 Python Shapley Mix-Rate 归因分解与 OLS 80% 置信区间预测算子。
+  - `askdata_api/main.py`：暴露 FastAPI 接口（`GET /health`、`GET /api/semantic/models`、`POST /api/transpile`、`POST /api/ask`、`POST /api/analytics/run`）。
+- **Python 单元测试 (`apps/api/tests/`)**：新增 `test_security_gateway.py`、`test_semantic_loader.py`、`test_analytics_and_api.py`（通过 `apps/api/.venv/bin/pytest` 运行）。
+
+### v0.5.0 — 全站页面互联可点击改造与路由链接完整性单测（commit `c92944c`）
 - **顶栏与侧栏全可点击 (`navigation.ts` + `AppShell.tsx`)**：抽离 `getBreadcrumbSegments()`，将顶栏面包屑全部改为可点击分段导航；左上角 `AskData CRM` 品牌 Logo 与「最近对话」栏标题均支持一键回到首页发起新对话。
 - **业务页与治理页双向互链**：
   - 首页 [page.tsx](apps/web/src/app/page.tsx)：输入框底部智能体徽章直达 `/agents/a_funnel`。
