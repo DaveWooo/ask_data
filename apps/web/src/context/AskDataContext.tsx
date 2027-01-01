@@ -201,6 +201,27 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         { name: '本地只读执行', ms: '780ms', detail: '仅输出脱敏聚合 JSON，零客户明细行出域' },
       ];
 
+      // 若已有服务端登记的数据连接，则附带连接 id 与已同步的表语义，走真实只读 SQL 执行链路
+      const connEntry = Object.entries(state.connections || {}).find(([, id]) => Boolean(id));
+      const liveConnectionId = connEntry ? connEntry[1] : undefined;
+      const liveTables = liveConnectionId
+        ? Object.entries(state.tableMeta)
+            .filter(([, meta]) => meta.dsId === connEntry![0])
+            .map(([name, meta]) => ({
+              fullName: name,
+              name,
+              remark: meta.remark,
+              columns: meta.fields.map((f) => ({
+                name: f.name,
+                type: f.type,
+                remark: f.remark,
+                semType: f.semType,
+                hidden: f.hidden,
+                mask: f.mask,
+              })),
+            }))
+        : [];
+
       try {
         const res = await fetch('/api/ask', {
           method: 'POST',
@@ -211,10 +232,12 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             thinkMode: state.thinkMode,
             metricCode: matchedMetric.code,
             metricName: matchedMetric.name,
-            metricOpen:
-              state.role === 'analyst' ||
-              (matchedMetric.status === 'published' && (state.role === 'management' ? matchedMetric.mgmtOpen : matchedMetric.execOpen)),
+            // 指标开放权限由服务端权威判定，这里仅传标识
+            metricOpen: true,
             skill: skill || null,
+            ...(liveConnectionId && liveTables.length > 0
+              ? { connectionId: liveConnectionId, tables: liveTables }
+              : {}),
           }),
         });
         if (res.ok) {
@@ -291,7 +314,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
       }));
       return id;
     },
-    [state.metrics, state.role, state.thinkMode]
+    [state.metrics, state.role, state.thinkMode, state.connections, state.tableMeta]
   );
 
   const rateChat = useCallback(

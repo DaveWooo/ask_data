@@ -470,3 +470,93 @@ describe('SQL 查询结果行脱敏与字段备注长度', () => {
     expect(inferSemanticType('create_date', 'datetime')).toBe('时间');
   });
 });
+
+describe('真实只读 SQL 链路（/api/ask live）', () => {
+  it('blocks when connectionId is missing from the server registry', async () => {
+    const { runLiveAsk } = await import('@/lib/liveAsk');
+    const res = await runLiveAsk({
+      question: '按渠道统计线索数',
+      role: 'analyst',
+      connectionId: 'conn_missing',
+      tables: [SAMPLE_TABLES[0]],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.blocked).toBe(true);
+      expect(res.code).toBe('CONNECTION_NOT_FOUND');
+    }
+  });
+
+  it('blocks non-analyst roles when the RLS field is absent from synced metadata', async () => {
+    const { runLiveAsk } = await import('@/lib/liveAsk');
+    const { registerConnection, clearConnections } = await import('@/lib/connectionStore');
+    clearConnections();
+    const conn = registerConnection({
+      engine: 'mssql',
+      host: '127.0.0.1',
+      port: 1,
+      user: 'ro',
+      password: 'pw',
+      databases: ['crm_dw'],
+    });
+    const res = await runLiveAsk({
+      question: '按渠道统计商机数',
+      role: 'management',
+      connectionId: conn.id,
+      tables: [
+        {
+          fullName: 'crm_dw.dbo.dws_crm_sales_activity_wide',
+          name: 'dws_crm_sales_activity_wide',
+          columns: [{ name: 'opp_id', type: 'varchar' }],
+        },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.blocked).toBe(true);
+      expect(res.code).toBe('RLS_FIELD_NOT_FOUND');
+    }
+  });
+
+  it('routes API requests through the live path when connectionId and tables are provided', async () => {
+    const res = await askPost(
+      new Request('http://localhost:8086/api/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: '按大区统计商机数',
+          role: 'analyst',
+          connectionId: 'conn_missing',
+          tables: [SAMPLE_TABLES[0]],
+        }),
+      })
+    );
+    const json = (await res.json()) as { blocked: boolean; code?: string };
+    expect(json.blocked).toBe(true);
+    expect(json.code).toBe('CONNECTION_NOT_FOUND');
+  });
+
+  it('keeps SQL out of the DTO for management/execution but visible for analyst', async () => {
+    const { liveAskDto } = await import('@/lib/liveAsk');
+    const sample = {
+      ok: true as const,
+      blocked: false as const,
+      columns: ['channel_name', 'record_cnt'],
+      rows: [{ channel_name: '行业峰会', record_cnt: 68 }],
+      rowCount: 1,
+      sql: 'SELECT [channel_name], COUNT(*) AS [record_cnt] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] GROUP BY [channel_name];',
+      source: 'template' as const,
+      latencyMs: 25,
+      rls: { field: 'region_code', op: 'IN', value: 'CN_EAST' },
+      traceSteps: [],
+      attempts: 1,
+      summary: 'ok',
+    };
+    const analystDto = liveAskDto(sample, 'analyst');
+    const mgmtDto = liveAskDto(sample, 'management');
+    expect(analystDto.sql).toContain('SELECT');
+    expect('sql' in mgmtDto).toBe(false);
+    expect('debugMeta' in mgmtDto).toBe(false);
+    expect(JSON.stringify(mgmtDto)).toContain('行业峰会');
+  });
+});

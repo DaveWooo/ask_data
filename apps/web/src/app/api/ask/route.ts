@@ -6,6 +6,8 @@ import { loadSemanticRepository, resolveMetricForQuestion } from '@/lib/semantic
 import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsEngine';
 import { buildMetricResultTable } from '@/lib/metricResults';
 import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
+import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
+import type { SemanticTableInfo } from '@/lib/nl2sql';
 
 interface AskRequestBody {
   question?: string;
@@ -15,6 +17,10 @@ interface AskRequestBody {
   metricName?: string;
   metricOpen?: boolean;
   skill?: string | null;
+  /** 可选：服务端登记的连接 id，提供时走真实只读 SQL 执行链路 */
+  connectionId?: string;
+  /** 可选：对话中已同步的表与字段语义（无 connectionId 时忽略） */
+  tables?: SemanticTableInfo[];
 }
 
 const ROLE_SCOPE: Record<Role, string> = {
@@ -118,6 +124,32 @@ export async function POST(req: Request) {
             latency: '0.18s',
             summary: `当前角色（${ROLE_SCOPE[role]}）无权查询指标「${metricName}」。该指标尚处于草稿/待验证阶段或未向本角色开放，请联系数据分析师在「指标库」中核验并单独授权。`,
             traceSteps,
+          },
+          role
+        )
+      );
+    }
+
+    // 已登记连接 + 语义表：走真实只读 SQL 执行链路（RLS 在执行前注入）
+    if (body.connectionId && Array.isArray(body.tables) && body.tables.length > 0) {
+      const live = await runLiveAsk({
+        question: question || body.metricName || body.metricCode || '',
+        role,
+        connectionId: body.connectionId,
+        tables: body.tables,
+        thinkMode,
+        skill,
+      });
+      if (live.ok) return NextResponse.json(liveAskDto(live, role));
+      return NextResponse.json(
+        stripSensitiveDtoForRole(
+          {
+            blocked: true,
+            executed: false,
+            code: live.code,
+            latency: '0.12s',
+            summary: live.summary,
+            traceSteps: live.traceSteps,
           },
           role
         )
