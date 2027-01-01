@@ -24,6 +24,10 @@ __pycache__/
 .venv/
 venv/
 
+# AskData runtime state (connections / training set / value index)
+.askdata/
+.askdata-*/
+
 # Logs
 *.log
 npm-debug.log*

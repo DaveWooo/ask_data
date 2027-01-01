@@ -13,5 +13,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/__tests__/**/*.test.ts'],
+    // 单测不写盘，避免在仓库内产生 .askdata 状态文件
+    env: { ASKDATA_PERSIST: 'off' },
   },
 });

@@ -48,6 +48,88 @@ export default function ConnectionsPage() {
   const [trainSql, setTrainSql] = useState('');
   const [trainMsg, setTrainMsg] = useState<string | null>(null);
   const [trainBusy, setTrainBusy] = useState(false);
+  const [files, setFiles] = useState<Array<{
+    id: string;
+    fileName: string;
+    format: string;
+    rowCount: number;
+    tables: Array<{ name: string; rowCount: number; columns: number }>;
+    piiColumns: string[];
+    schema?: Array<{ fields: Array<{ name: string }> }>;
+  }>>([]);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileDatasetId, setFileDatasetId] = useState<string>('');
+  const [fileTable, setFileTable] = useState<string>('');
+  const [fileSql, setFileSql] = useState('');
+  const [fileCols, setFileCols] = useState<string[]>([]);
+  const [fileRows, setFileRows] = useState<Array<Record<string, unknown>>>([]);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [fileRunBusy, setFileRunBusy] = useState(false);
+
+  const loadFiles = async () => {
+    setFileLoading(true);
+    try {
+      const res = await fetch('/api/files');
+      const json = (await res.json()) as {
+        ok?: boolean;
+        datasets?: Array<{
+          id: string;
+          fileName: string;
+          format: string;
+          rowCount: number;
+          tables: Array<{ name: string; rowCount: number; columns: number }>;
+          piiColumns: string[];
+          schema?: Array<{ fields: Array<{ name: string }> }>;
+        }>;
+      };
+      setFiles(json.datasets || []);
+    } catch {
+      setFileMsg('无法读取文件数据集列表');
+    } finally {
+      setFileLoading(false);
+    }
+  };
+
+  const handleQueryFile = async () => {
+    if (!fileDatasetId) {
+      setFileMsg('请先选择已导入的文件数据集');
+      return;
+    }
+    setFileRunBusy(true);
+    setFileMsg(null);
+    try {
+      const res = await fetch('/api/files/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          datasetId: fileDatasetId,
+          table: fileTable || undefined,
+          sql: fileSql,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        columns?: string[];
+        rows?: Array<Record<string, unknown>>;
+        rowCount?: number;
+        error?: string;
+        code?: string;
+      };
+      if (json.ok) {
+        setFileCols(json.columns || []);
+        setFileRows(json.rows || []);
+        setFileMsg(`查询成功：返回 ${json.rowCount ?? 0} 行`);
+      } else {
+        setFileCols([]);
+        setFileRows([]);
+        setFileMsg(`${json.error || '查询失败'}${json.code ? `（${json.code}）` : ''}`);
+      }
+    } catch {
+      setFileMsg('无法调用文件查询接口');
+    } finally {
+      setFileRunBusy(false);
+    }
+  };
 
   const semanticTables = useMemo(() => {
     return Object.entries(state.tableMeta).map(([name, meta]) => ({
@@ -424,6 +506,110 @@ export default function ConnectionsPage() {
                 {resultRows.map((row, i) => (
                   <tr key={i}>
                     {resultCols.map((c) => <td key={c} className="tabular-nums">{String(row[c] ?? '')}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 文件数据集（CSV / Excel 上传） */}
+      <div className="card stack-sm">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>文件数据集查询（CSV / Excel 上传，内存只读执行）</div>
+          <div className="row-wrap">
+            <button type="button" className="btn btn-sm" disabled={fileLoading} onClick={() => void loadFiles()}>
+              {fileLoading ? '读取中...' : '刷新文件数据集'}
+            </button>
+            <Link href="/settings/datasources/new" className="btn btn-sm">
+              上传新文件
+            </Link>
+          </div>
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+          支持 SELECT 字段 / WHERE / GROUP BY / ORDER BY / LIMIT 与 COUNT、SUM、AVG、MIN、MAX 聚合；上传时已自动脱敏手机号、邮箱、联系人、身份证、银行卡列。
+        </div>
+        {files.length === 0 ? (
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+            {fileLoading ? '正在加载...' : '还没有文件数据集，请先在「添加数据源向导」上传 CSV / Excel。'}
+          </div>
+        ) : (
+          <div className="grid-3">
+            <div className="stack-sm">
+              <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>文件数据集</label>
+              <select
+                className="select"
+                value={fileDatasetId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setFileDatasetId(id);
+                  const f = files.find((x) => x.id === id);
+                  setFileTable(f?.tables[0]?.name || '');
+                  const cols = (f?.schema?.[0]?.fields || []).slice(0, 4).map((c) => c.name);
+                  setFileSql(
+                    f && f.tables[0]
+                      ? `SELECT ${cols.length ? cols.join(', ') : '字段1, 字段2'} FROM ${f.tables[0].name} LIMIT 10`
+                      : ''
+                  );
+                }}
+              >
+                <option value="">请选择文件数据集</option>
+                {files.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.fileName}（{f.format.toUpperCase()} · {f.rowCount} 行 · {f.tables.length} 表）
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="stack-sm">
+              <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>表（工作表）</label>
+              <select className="select" value={fileTable} onChange={(e) => setFileTable(e.target.value)}>
+                <option value="">默认第一张表</option>
+                {(files.find((f) => f.id === fileDatasetId)?.tables || []).map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name}（{t.rowCount} 行 × {t.columns} 列）
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="stack-sm">
+              <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>已脱敏列</label>
+              <div style={{ fontSize: 12 }}>
+                {(files.find((f) => f.id === fileDatasetId)?.piiColumns || []).join('、') || '未检测到敏感列'}
+              </div>
+            </div>
+          </div>
+        )}
+        {files.length > 0 && (
+          <>
+            <div className="stack-sm">
+              <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>只读查询 SQL（禁止 SELECT *，需显式列名字段）</label>
+              <textarea
+                className="textarea mono"
+                rows={3}
+                value={fileSql}
+                onChange={(e) => setFileSql(e.target.value)}
+              />
+            </div>
+            <div className="row-wrap">
+              <button type="button" className="btn btn-primary btn-sm" disabled={fileRunBusy} onClick={() => void handleQueryFile()}>
+                {fileRunBusy ? '执行中...' : '执行文件查询'}
+              </button>
+              {fileMsg && <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{fileMsg}</span>}
+            </div>
+          </>
+        )}
+        {fileCols.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>{fileCols.map((c) => <th key={c} className="mono">{c}</th>)}</tr>
+              </thead>
+              <tbody>
+                {fileRows.map((row, i) => (
+                  <tr key={i}>
+                    {fileCols.map((c) => <td key={c} className="tabular-nums">{String(row[c] ?? '')}</td>)}
                   </tr>
                 ))}
               </tbody>

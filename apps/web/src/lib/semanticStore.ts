@@ -11,6 +11,10 @@
  */
 
 import { validateNoSelectStar, validateReadOnlySql, validateTableAndColumnPolicy } from '@/lib/securityGateway';
+import { readJsonFile, writeJsonFile } from '@/lib/persistence';
+
+const TRAINING_FILE = 'training.json';
+const VALUE_INDEX_FILE = 'value-index.json';
 
 export interface TrainingSample {
   id: string;
@@ -46,8 +50,43 @@ function getStore(): StoreState {
   const g = globalThis as unknown as Record<string, StoreState | undefined>;
   if (!g[GLOBAL_KEY]) {
     g[GLOBAL_KEY] = { training: new Map(), valueIndex: new Map(), counter: 0 };
+    hydrateSemanticFromDisk(g[GLOBAL_KEY]!);
   }
   return g[GLOBAL_KEY]!;
+}
+
+function hydrateSemanticFromDisk(store: StoreState): void {
+  if (process.env.ASKDATA_PERSIST === 'off') return;
+  const training = readJsonFile<{ samples?: TrainingSample[] }>({ fileName: TRAINING_FILE });
+  if (training && Array.isArray(training.samples)) {
+    for (const s of training.samples) {
+      if (s && s.id && s.question && s.sql && s.dataset) store.training.set(s.id, s);
+    }
+  }
+  const valueIndex = readJsonFile<{ indexes?: ValueIndexEntry[] }>({ fileName: VALUE_INDEX_FILE });
+  if (valueIndex && Array.isArray(valueIndex.indexes)) {
+    for (const e of valueIndex.indexes) {
+      if (e && e.dataset && e.table && e.column) {
+        store.valueIndex.set(`${e.dataset}::${e.table}::${e.column}`, e);
+      }
+    }
+  }
+}
+
+function persistTraining(): boolean {
+  if (process.env.ASKDATA_PERSIST === 'off') return false;
+  return writeJsonFile(
+    { fileName: TRAINING_FILE },
+    { version: 1, savedAt: new Date().toISOString(), samples: Array.from(getStore().training.values()) }
+  );
+}
+
+function persistValueIndex(): boolean {
+  if (process.env.ASKDATA_PERSIST === 'off') return false;
+  return writeJsonFile(
+    { fileName: VALUE_INDEX_FILE },
+    { version: 1, savedAt: new Date().toISOString(), indexes: Array.from(getStore().valueIndex.values()) }
+  );
 }
 
 export function clearSemanticStore(): void {
@@ -55,6 +94,8 @@ export function clearSemanticStore(): void {
   store.training.clear();
   store.valueIndex.clear();
   store.counter = 0;
+  persistTraining();
+  persistValueIndex();
 }
 
 /* ---------------------------- 训练集 ---------------------------- */
@@ -153,6 +194,7 @@ function insertTrainingSample(
     sql: (input.sql || '').trim(),
   };
   store.training.set(sample.id, sample);
+  persistTraining();
   return sample;
 }
 
@@ -172,11 +214,14 @@ export function setTrainingSampleEnabled(id: string, enabled: boolean): Training
   const item = store.training.get(id);
   if (!item) return null;
   item.enabled = enabled;
+  persistTraining();
   return item;
 }
 
 export function deleteTrainingSample(id: string): boolean {
-  return getStore().training.delete(id);
+  const deleted = getStore().training.delete(id);
+  if (deleted) persistTraining();
+  return deleted;
 }
 
 function tokenizeQuestion(q: string): string[] {
@@ -274,6 +319,7 @@ export function buildValueIndexForField(input: ValueIndexInput): ValueIndexBuild
     builtAt: new Date().toISOString(),
   };
   store.valueIndex.set(key, entry);
+  persistValueIndex();
   return { ok: true, entry };
 }
 
@@ -287,7 +333,9 @@ export function getValueIndex(dataset: string, table: string, column: string): V
 }
 
 export function deleteValueIndex(dataset: string, table: string, column: string): boolean {
-  return getStore().valueIndex.delete(`${dataset}::${table}::${column}`);
+  const deleted = getStore().valueIndex.delete(`${dataset}::${table}::${column}`);
+  if (deleted) persistValueIndex();
+  return deleted;
 }
 
 /**

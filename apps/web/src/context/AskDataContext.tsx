@@ -79,6 +79,7 @@ interface AskDataContextValue {
   addDataSource: (item: { name: string; type: SqlDialect; tables: number; desc: string; protection?: string }) => string;
   /** 将服务端同步到的表结构写入语义元数据（覆盖同名表） */
   importTableMeta: (tables: Record<string, import('@/types/askdata').TableMeta>) => void;
+  importFileMeta: (tables: Record<string, import('@/types/askdata').TableMeta>) => void;
   /** 清空某数据源下的语义元数据 */
   removeTableMeta: (tableNames: string[]) => void;
   registerConnection: (connId: string, dsId: string) => void;
@@ -1273,6 +1274,16 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const importFileMeta = useCallback(
+    (tables: Record<string, import('@/types/askdata').TableMeta>) => {
+      setState((prev) => ({
+        ...prev,
+        tableMeta: { ...prev.tableMeta, ...tables },
+      }));
+    },
+    []
+  );
+
   const registerConnection = useCallback((connId: string, dsId: string) => {
     setState((prev) => ({
       ...prev,
@@ -1350,6 +1361,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         importCsvAnalysis,
         addDataSource,
         importTableMeta,
+        importFileMeta,
         removeTableMeta,
         registerConnection,
         getConnectionId,

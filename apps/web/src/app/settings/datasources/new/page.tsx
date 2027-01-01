@@ -37,7 +37,7 @@ const DEFAULT_TABLES_BY_ENGINE: Record<string, string[]> = {
 
 export default function NewDataSourceWizardPage() {
   const router = useRouter();
-  const { addDataSource, openModal, showToast, importTableMeta, registerConnection } = useAskData();
+  const { addDataSource, openModal, showToast, importTableMeta, importFileMeta, registerConnection } = useAskData();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selected, setSelected] = useState<ConnectorCatalogItem>(
@@ -59,6 +59,12 @@ export default function NewDataSourceWizardPage() {
   const [step3Tab, setStep3Tab] = useState<'schema' | 'lineage'>('schema');
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const [tablesFromServer, setTablesFromServer] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const [fileDatasetId, setFileDatasetId] = useState<string | null>(null);
+  const [fileTables, setFileTables] = useState<Array<{ name: string; rowCount: number; columns: number }>>([]);
+  const [filePii, setFilePii] = useState<string[]>([]);
+  const [filePreview, setFilePreview] = useState<Array<{ name: string; headers: string[]; rows: string[][] }>>([]);
 
   const handleSelectType = (item: ConnectorCatalogItem) => {
     if (!item.supported) {
@@ -152,6 +158,105 @@ export default function NewDataSourceWizardPage() {
       setTestMessage('无法请求服务端连接接口，请稍后重试');
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleUploadFile = async (file: File) => {
+    setFileBusy(true);
+    setFileMsg(null);
+    setFileDatasetId(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/files', { method: 'POST', body: form });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        dataset?: {
+          id: string;
+          fileName: string;
+          rowCount: number;
+          tables: Array<{ name: string; rowCount: number; columns: number }>;
+          piiColumns: string[];
+          warnings: string[];
+          schema?: Array<{
+            dsId: string;
+            remark: string;
+            remarkSrc: '人工' | '库注释' | 'AI';
+            fields: Array<{
+              name: string;
+              type: string;
+              semType: string;
+              remark: string;
+              src: '人工' | '库注释' | 'AI';
+              aiIndex: boolean;
+              indexedCnt: number;
+              mask: '未启用' | '手机号' | '邮箱' | '人名' | '身份证号' | '银行卡号';
+              hidden: boolean;
+            }>;
+          }>;
+        };
+      };
+      if (!res.ok || !json.ok || !json.dataset) {
+        setFileMsg(json.error || '文件导入失败');
+        return;
+      }
+      const d = json.dataset;
+      setFileDatasetId(d.id);
+      setFileTables(d.tables);
+      setFilePii(d.piiColumns);
+      setFileMsg(
+        `已导入 ${d.fileName}：${d.tables.length} 张表 / ${d.rowCount} 行${d.piiColumns.length ? `，已自动脱敏：${d.piiColumns.join('、')}` : ''}`
+      );
+      if (d.schema) {
+        const metaMap: Record<string, (typeof d.schema)[number]> = {};
+        d.schema.forEach((m, i) => {
+          metaMap[d.tables[i]?.name || `sheet_${i + 1}`] = m;
+        });
+        importFileMeta(metaMap);
+      }
+      // 取第一张表的前 5 行做预览（通过只读查询接口，脱敏后的数据）
+      const first = await fetch('/api/files/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          datasetId: d.id,
+          table: d.tables[0]?.name,
+          sql: `SELECT * FROM ${d.tables[0]?.name}`,
+        }),
+      });
+      const firstJson = (await first.json()) as { ok?: boolean };
+      if (firstJson.ok === false) {
+        // SELECT * 被拦截属于预期，改用明确列名做预览
+        const schemaFields = d.schema?.[0]?.fields.map((f) => f.name) || [];
+        if (schemaFields.length > 0) {
+          const previewSql = `SELECT ${schemaFields.slice(0, 8).join(', ')} FROM ${d.tables[0].name} LIMIT 5`;
+          const pv = await fetch('/api/files/query', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ datasetId: d.id, table: d.tables[0].name, sql: previewSql }),
+          });
+          const pvJson = (await pv.json()) as {
+            ok?: boolean;
+            columns?: string[];
+            rows?: Array<Array<string | number | null>>;
+          };
+          if (pvJson.ok) {
+            setFilePreview([
+              {
+                name: d.tables[0].name,
+                headers: pvJson.columns || [],
+                rows: (pvJson.rows || []).map((r) => r.map((v) => (v == null ? '' : String(v)))),
+              },
+            ]);
+          }
+        }
+      }
+      showToast(`文件数据源已导入（${d.rowCount} 行）`);
+    } catch {
+      setFileMsg('无法调用文件导入接口');
+    } finally {
+      setFileBusy(false);
     }
   };
 
@@ -279,6 +384,61 @@ export default function NewDataSourceWizardPage() {
       {/* Step 1: Select Type */}
       {step === 1 && (
         <div className="stack-lg">
+          <div className="card stack-sm">
+            <div style={{ fontWeight: 600, fontSize: 13 }}>上传文件数据源（Excel / CSV）</div>
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              支持 .csv / .tsv / .xlsx / .xls，首行为表头；自动推断字段类型、检测并脱敏手机号/邮箱/联系人/身份证/银行卡列，导入后可直接用只读 SQL 查询。
+            </div>
+            <div className="row-wrap">
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt,.xlsx,.xls"
+                disabled={fileBusy}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadFile(f);
+                }}
+              />
+              {fileBusy && <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>正在解析文件...</span>}
+            </div>
+            {fileMsg && <div className="callout" style={{ fontSize: 12 }}>{fileMsg}</div>}
+            {fileTables.length > 0 && (
+              <div className="stack-sm">
+                <div style={{ fontSize: 12, fontWeight: 600 }}>已解析的表</div>
+                {fileTables.map((t) => (
+                  <div key={t.name} className="callout" style={{ fontSize: 12 }}>
+                    <span className="mono">{t.name}</span> · {t.rowCount} 行 × {t.columns} 列
+                  </div>
+                ))}
+                {filePii.length > 0 && <span className="badge badge-warning">已自动脱敏：{filePii.join('、')}</span>}
+              </div>
+            )}
+            {filePreview.length > 0 && (
+              <div className="table-wrap">
+                <div style={{ padding: '8px 12px', background: 'var(--surface)', fontSize: 12, fontWeight: 600 }}>
+                  数据预览（{filePreview[0].name}，前 5 行，已脱敏）
+                </div>
+                <table className="data-table">
+                  <thead>
+                    <tr>{filePreview[0].headers.map((h) => <th key={h} className="mono">{h}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {filePreview[0].rows.map((r, i) => (
+                      <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {fileDatasetId && (
+              <div className="row-wrap">
+                <Link href="/settings/connections" className="btn btn-sm">
+                  去查询该文件数据集
+                </Link>
+              </div>
+            )}
+          </div>
+
           {previewItem && (
             <div className="callout" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>

@@ -1478,6 +1478,15 @@
       if (!state.dsWizTables) state.dsWizTables = ['crm_dw.dws_crm_lead_conversion_wide', 'crm_dw.dim_channel_cost'];
       if (state.perfReport === undefined) state.perfReport = null;
       if (state.trainSamples === undefined) state.trainSamples = [];
+      if (state.fileDatasets === undefined) state.fileDatasets = [];
+    }
+
+    function protoUploadDemoFile() {
+      if (!state.fileDatasets.some(f => f.name === 'leads_2026_11.csv')) {
+        state.fileDatasets.push({ name: 'leads_2026_11.csv', rows: 3, cols: 5, pii: ['contact_phone'], tableName: 'leads_2026_11' });
+      }
+      showToast('已导入 leads_2026_11.csv（3 行 × 5 列，已自动脱敏 contact_phone）');
+      renderMain();
     }
 
     function protoAnalyzeSql() {
@@ -1774,6 +1783,16 @@
             ${subTabs}
             <button onclick="openDsWizard(1)" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium inline-flex items-center gap-1">${icons.plus}<span>添加数据源</span></button>
           </div>
+        </div>
+        <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div><div class="text-sm font-semibold">上传文件数据源（Excel / CSV）</div><div class="text-[var(--muted-foreground)] mt-0.5">支持 .csv / .tsv / .xlsx / .xls，首行为表头；自动推断字段类型、检测并脱敏手机号/邮箱/联系人/身份证/银行卡列</div></div>
+            <button onclick="protoUploadDemoFile()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">导入示例线索 CSV</button>
+          </div>
+          ${state.fileDatasets && state.fileDatasets.length ? `<div class="space-y-1.5">${state.fileDatasets.map(f=>`<div class="p-2.5 rounded-lg border border-[var(--card-border)] bg-[var(--content)]/50 flex flex-wrap items-center justify-between gap-2">
+            <span><span class="mono font-medium">${esc(f.name)}</span> · ${f.rows} 行 × ${f.cols} 列</span>
+            <span class="px-2 py-0.5 rounded-full bg-[var(--warning)]/12 text-[var(--warning)]">已脱敏：${esc(f.pii.join('、') || '无')}</span>
+          </div>`).join('')}</div>` : `<div class="text-[var(--muted-foreground)]">尚未上传文件；点击右侧按钮可导入示例 CSV 体验脱敏与表结构解析。</div>`}
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           ${state.dataSources.map(ds=>`<div class="rounded-xl border ${ds.status==='connected'?'border-[var(--card-border)] bg-[var(--card)]':'border-dashed border-[var(--border)] bg-[var(--content)]/40'} p-4 flex flex-col justify-between gap-4">

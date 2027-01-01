@@ -55,6 +55,16 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.14.0 — 文件数据源（CSV / Excel 上传）、服务端状态持久化与密码加密
+- **CSV / TSV / Excel 上传数据源 (`fileImport.ts` + `/api/files`)**：支持 `.csv` / `.tsv` / `.txt` / `.xlsx` / `.xls`（Excel 逐个工作表解析，首行为表头），限制与 AskTable 对齐（单文件 ≤ 20MB、表 ≤ 50 列、最多 20 个工作表、行数超 20000 截断）；字段名自动去重规范化。
+- **类型推断与自动脱敏**：按采样值推断 `varchar / bigint / decimal / date / datetime / boolean`；自动识别并脱敏手机号、邮箱、联系人、身份证号、银行卡号列（原始明文不落盘），并把字段元数据（语义类型、AI 索引、脱敏、隐藏）写入 `tableMeta`；同时计算空值率、去重值数、最值与前 5 个样例值。
+- **文件数据集只读查询引擎 (`fileQuery.ts` + `/api/files/query`)**：内存执行受限只读 SQL，支持 `SELECT`（列/聚合/别名）、`WHERE`（= != > >= < <= LIKE IN IS NULL AND/OR 括号）、`GROUP BY`、`ORDER BY`、`LIMIT` 与 `COUNT/SUM/AVG/MIN/MAX`；同样强制禁止 `SELECT *`、未知表/字段返回明确错误码。
+- **服务端状态持久化 (`persistence.ts`)**：连接登记、训练集、字段值索引与文件数据集默认落盘到 `$ASKDATA_DATA_DIR`（默认 `<cwd>/.askdata`），写入采用「临时文件 + rename」原子替换、权限 0600、坏文件自动备份为 `.corrupt-*`；进程重启后自动恢复，无需重新登记连接。
+- **密码加密落盘**：配置 `ASKDATA_SECRET`（≥8 位）后连接密码以 AES-256-GCM 加密保存，未配置则明文落盘并在状态接口标注；`ASKDATA_PERSIST=off` 可整体关闭持久化（单元测试默认关闭，不污染仓库）。
+- **UI**：数据源向导第 1 步新增文件上传面板（上传即解析、展示表清单与脱敏列、前 5 行脱敏预览）；数据接入页新增「文件数据集查询」面板，可按数据集/工作表执行只读 SQL；静态原型同步加入文件数据源导入演示。
+- **单元测试**：新增 `v14FileDatasets.test.ts`（11 条：CSV 引号解析、类型推断、PII 脱敏、Excel 内存工作簿解析、SQL 引擎与 API）与 `v14Persistence.test.ts`（6 条：原子写/损坏备份/加密解密/重启水合）（共 14 个测试文件、119 条用例）。
+
+
 ### v0.13.1 — Golden SQL 收录直写训练集、NL2SQL few-shot 闭环
 - **分析画卷「收录 Golden SQL」直写服务端训练集 (`/api/golden/save` + `semanticStore.ts`)**：通过只读 / 禁 `SELECT *` / 表名带 schema 校验后，样本同步写入训练集（问题 + SQL），返回 `training.sampleId`；问题重复时返回 `DUPLICATE_QUESTION` 但不影响 Golden SQL 本身收录成功。
 - **画布入口透传数据源标识**：从当前节点 SQL 的 `FROM` 表名推断 `dataset`，训练样本按数据源隔离，NL2SQL 提示词按数据源召回相似样本。
