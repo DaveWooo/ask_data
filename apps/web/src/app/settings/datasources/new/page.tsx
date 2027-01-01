@@ -215,41 +215,29 @@ export default function NewDataSourceWizardPage() {
         });
         importFileMeta(metaMap);
       }
-      // 取第一张表的前 5 行做预览（通过只读查询接口，脱敏后的数据）
-      const first = await fetch('/api/files/query', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          datasetId: d.id,
-          table: d.tables[0]?.name,
-          sql: `SELECT * FROM ${d.tables[0]?.name}`,
-        }),
-      });
-      const firstJson = (await first.json()) as { ok?: boolean };
-      if (firstJson.ok === false) {
-        // SELECT * 被拦截属于预期，改用明确列名做预览
-        const schemaFields = d.schema?.[0]?.fields.map((f) => f.name) || [];
-        if (schemaFields.length > 0) {
-          const previewSql = `SELECT ${schemaFields.slice(0, 8).join(', ')} FROM ${d.tables[0].name} LIMIT 5`;
-          const pv = await fetch('/api/files/query', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ datasetId: d.id, table: d.tables[0].name, sql: previewSql }),
-          });
-          const pvJson = (await pv.json()) as {
-            ok?: boolean;
-            columns?: string[];
-            rows?: Array<Array<string | number | null>>;
-          };
-          if (pvJson.ok) {
-            setFilePreview([
-              {
-                name: d.tables[0].name,
-                headers: pvJson.columns || [],
-                rows: (pvJson.rows || []).map((r) => r.map((v) => (v == null ? '' : String(v)))),
-              },
-            ]);
-          }
+      // 取第一张表的前 5 行做预览：用显式列名（安全网关禁止 SELECT *）
+      const previewFields = d.schema?.[0]?.fields.map((f) => f.name) || [];
+      const previewTable = d.tables[0]?.name;
+      if (previewTable && previewFields.length > 0) {
+        const previewSql = `SELECT ${previewFields.slice(0, 8).join(', ')} FROM ${previewTable} LIMIT 5`;
+        const pv = await fetch('/api/files/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ datasetId: d.id, table: previewTable, sql: previewSql }),
+        });
+        const pvJson = (await pv.json()) as {
+          ok?: boolean;
+          columns?: string[];
+          rows?: Array<Array<string | number | null>>;
+        };
+        if (pvJson.ok) {
+          setFilePreview([
+            {
+              name: previewTable,
+              headers: pvJson.columns || [],
+              rows: (pvJson.rows || []).map((r) => r.map((v) => (v == null ? '' : String(v)))),
+            },
+          ]);
         }
       }
       showToast(`文件数据源已导入（${d.rowCount} 行）`);
