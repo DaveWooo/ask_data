@@ -1,5 +1,5 @@
 import type { AuditLogItem, SqlDialect } from '@/types/askdata';
-import { validateReadOnlySql } from '@/lib/securityGateway';
+import { validateNoSelectStar, validateReadOnlySql, validateTableAndColumnPolicy } from '@/lib/securityGateway';
 
 export interface GoldenSqlEntry {
   id: string;
@@ -97,6 +97,16 @@ export function validateAndBuildGoldenSql(input: {
       code: readOnly.code || 'INVALID_SQL',
       error: readOnly.reason || '仅允许收录通过只读校验的 SQL',
     };
+  }
+
+  // 与 AskTable「训练集」保存校验一致：禁止 SELECT *，且表名必须带 schema（表存在性由调用方按数据源元数据校验）
+  const noStar = validateNoSelectStar(sql);
+  if (!noStar.ok) {
+    return { ok: false, code: noStar.code || 'SELECT_STAR_BLOCKED', error: noStar.reason || '训练数据 SQL 不能使用 SELECT *' };
+  }
+  const policy = validateTableAndColumnPolicy(sql, 'analyst', { requireSchemaQualified: true });
+  if (!policy.ok) {
+    return { ok: false, code: policy.code || 'POLICY_DENIED', error: policy.reason || '训练数据 SQL 必须使用 schema.table 完整表名' };
   }
 
   return {

@@ -124,9 +124,9 @@ export default function CanvasPage() {
                     .then((r) => r.json())
                     .then((res: { ok?: boolean; entry?: { id: string }; error?: string }) => {
                       if (res.ok && res.entry) {
-                        showToast(`已通过只读校验并收录至 Golden SQL 候选池（${res.entry.id}）`);
+                        showToast(`已通过只读校验并收录至训练集（${res.entry.id}）`);
                       } else {
-                        showToast(res.error || '当前节点 SQL 未通过只读校验（非数据节点不可收录）');
+                        showToast(res.error || '当前节点 SQL 未通过校验（需只读、禁用 SELECT * 且表名带 schema）');
                       }
                     })
                     .catch(() => showToast('Golden SQL 校验接口暂不可用'));

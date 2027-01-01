@@ -105,7 +105,7 @@ describe('v0.4.0 audit, Golden SQL & automation engines', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             question: '拉取漏斗宽表',
-            sql: 'SELECT TOP 10 opp_id FROM dws_crm_opp_funnel_wide;',
+            sql: 'SELECT TOP 10 opp_id FROM crm_dw.dbo.dws_crm_opp_funnel_wide;',
             dialect: 'tsql',
           }),
         })

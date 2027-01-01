@@ -560,3 +560,70 @@ describe('真实只读 SQL 链路（/api/ask live）', () => {
     expect(JSON.stringify(mgmtDto)).toContain('行业峰会');
   });
 });
+
+describe('训练集 / Golden SQL 收录校验（对齐 AskTable）', () => {
+  it('rejects SELECT *, unqualified tables and non-readonly statements', async () => {
+    const { validateAndBuildGoldenSql } = await import('@/lib/auditAndGolden');
+    const ok = validateAndBuildGoldenSql({
+      question: '各渠道有效线索数',
+      sql: 'SELECT channel_name, COUNT(*) AS cnt FROM crm_dw.dws_crm_lead_conversion_wide GROUP BY channel_name;',
+    });
+    expect(ok.ok).toBe(true);
+
+    const star = validateAndBuildGoldenSql({
+      question: '各渠道线索',
+      sql: 'SELECT * FROM crm_dw.dws_crm_lead_conversion_wide;',
+    });
+    expect(star.ok).toBe(false);
+    if (!star.ok) expect(star.code).toBe('SELECT_STAR_BLOCKED');
+
+    const unqualified = validateAndBuildGoldenSql({
+      question: '各渠道线索',
+      sql: 'SELECT channel_name FROM dws_crm_lead_conversion_wide;',
+    });
+    expect(unqualified.ok).toBe(false);
+    if (!unqualified.ok) expect(unqualified.code).toBe('TABLE_NOT_QUALIFIED');
+
+    const write = validateAndBuildGoldenSql({
+      question: '删除数据',
+      sql: 'DELETE FROM crm_dw.dws_crm_lead_conversion_wide;',
+    });
+    expect(write.ok).toBe(false);
+  });
+});
+
+describe('元数据注释来源与表格映射', () => {
+  it('keeps table comment and column comments in synced schema metadata', async () => {
+    const { tableMetasFromSchema } = await import('@/lib/connectorCatalog');
+    const metas = tableMetasFromSchema(
+      [
+        {
+          table: 'crm_dw.orders',
+          tableType: 'BASE TABLE',
+          comment: '订单明细表，一行是一个订单中的一个商品',
+          columns: [
+            { name: 'order_id', dataType: 'BIGINT', nullable: false, key: 'PK', comment: '订单编号' },
+            { name: 'amount', dataType: 'DECIMAL', nullable: false, comment: '实付金额，单位为分' },
+          ],
+        },
+      ],
+      'ds_orders'
+    );
+    expect(metas.orders.remark).toBe('订单明细表，一行是一个订单中的一个商品');
+    expect(metas.orders.remarkSrc).toBe('库注释');
+    expect(metas.orders.fields[1].remark).toBe('实付金额，单位为分');
+    expect(metas.orders.fields[1].semType).toBe('货币');
+  });
+
+  it('qualifies tables in Golden SQL and prompts via schema.table', async () => {
+    const { validateTableAndColumnPolicy } = await import('@/lib/securityGateway');
+    const ok = validateTableAndColumnPolicy('SELECT o.order_id FROM sales.orders o;', 'analyst', {
+      requireSchemaQualified: true,
+    });
+    expect(ok.ok).toBe(true);
+    const bad = validateTableAndColumnPolicy('SELECT o.order_id FROM orders o;', 'analyst', {
+      requireSchemaQualified: true,
+    });
+    expect(bad.code).toBe('TABLE_NOT_QUALIFIED');
+  });
+});

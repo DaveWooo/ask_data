@@ -197,23 +197,21 @@ export function validateTableAndColumnPolicy(
   const cteNames = extractCteNames(cleaned);
   const refs = extractTableRefs(cleaned, cteNames);
 
-  // 1. 所有角色：引用的表必须真实存在（当调用方提供 schema 时）
-  if (opts.knownTable) {
-    for (const ref of refs) {
-      if (opts.requireSchemaQualified && ref.parts.length < 2) {
-        return {
-          ok: false,
-          code: 'TABLE_NOT_QUALIFIED',
-          reason: `安全网关拦截：表「${ref.raw}」必须以 schema.table 完整书写，不依赖数据库默认路径`,
-        };
-      }
-      if (!opts.knownTable(ref.parts.join('.'))) {
-        return {
-          ok: false,
-          code: 'TABLE_NOT_FOUND',
-          reason: `安全网关拦截：表「${ref.raw}」不在当前数据源的元数据中，已拒绝执行`,
-        };
-      }
+  // 1. 所有角色：表名必须带 schema 完整书写；提供元数据时必须真实存在
+  for (const ref of refs) {
+    if (opts.requireSchemaQualified && ref.parts.length < 2) {
+      return {
+        ok: false,
+        code: 'TABLE_NOT_QUALIFIED',
+        reason: `安全网关拦截：表「${ref.raw}」必须以 schema.table 完整书写，不依赖数据库默认路径`,
+      };
+    }
+    if (opts.knownTable && !opts.knownTable(ref.parts.join('.'))) {
+      return {
+        ok: false,
+        code: 'TABLE_NOT_FOUND',
+        reason: `安全网关拦截：表「${ref.raw}」不在当前数据源的元数据中，已拒绝执行`,
+      };
     }
   }
 

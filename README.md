@@ -55,6 +55,14 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.12.0 — 主键与库注释采集、表/字段备注来源对齐 AskTable、训练集 SQL 校验
+- **SQL Server / MySQL 元数据更完整 (`dbConnector.ts`)**：SQL Server 同步时新增采集主键（`sys.indexes` 主键列）、字段注释与表描述（`sys.extended_properties` 的 `MS_Description`）；MySQL 同步补充表注释（`information_schema.TABLES.TABLE_COMMENT`），字段白名单/注释与表备注一起写入语义元数据，保持「人工 > 库注释 > AI」的来源优先级。
+- **训练集（Golden SQL）收录校验升级 (`auditAndGolden.ts` + `/api/golden/save`)**：除只读校验外，新增禁止 `SELECT *` 与「表名必须 `schema.table` 完整书写」校验，与 AskTable 训练集保存校验一致；分析画卷收录提示同步更新。
+- **表名完整性校验独立生效 (`securityGateway.ts`)**：`requireSchemaQualified` 不再依赖是否传入元数据，任何角色调用都会校验表名带 schema；`TABLE_NOT_QUALIFIED` / `TABLE_NOT_FOUND` 便于 NL2SQL 与训练集复用。
+- **数据源详情页**：表备注可编辑（人工覆盖、255 字上限），字段备注限 255 字；血缘同步优先使用已登记连接与实时表清单。
+- **单元测试**：新增 5 条用例覆盖表/字段注释映射、训练集 SQL 校验、schema 限定校验与实时结果脱敏（共 11 个测试文件、89 条用例）。
+
+
 ### v0.11.0 — 对话问数打通真实只读 SQL 执行链路（RLS 前置注入 + 报错自动修正重试）
 - **真实问数链路 (`apps/web/src/lib/liveAsk.ts` + `/api/ask`)**：当对话请求携带已登记连接 id 与已同步的表语义时，不再只返回内置演示指标，而是走「表语义 → NL2SQL（大模型或本地模板）→ 只读/表存在/禁止 `SELECT *` 校验 → 按角色注入 RLS → 只读执行 → 结果行 PII 脱敏 → 摘要生成」完整链路；对话页「数据表」页签与 CSV 导出直接展示这批真实结果行。
 - **权限在查询执行前改写 (`ROLE_RLS`)**：管理层注入 `region_code IN CN_EAST`、执行层注入 `owner_user_id = u_1028`；找不到角色对应的行过滤字段时直接拦截（`RLS_FIELD_NOT_FOUND`），不降级为全表查询。

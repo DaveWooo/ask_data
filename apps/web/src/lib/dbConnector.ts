@@ -538,6 +538,16 @@ export async function syncSchemaAndLineage(
             : 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, REFERENCED_TABLE_SCHEMA AS rsch, REFERENCED_TABLE_NAME AS rtbl FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_NAME IS NOT NULL LIMIT 200',
           dbName ? [dbName] : []
         );
+        const [tblRows] = await conn.query(
+          dbName
+            ? 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, TABLE_COMMENT AS cmt FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? LIMIT 300'
+            : 'SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, TABLE_COMMENT AS cmt FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ("mysql","information_schema","performance_schema","sys") LIMIT 300',
+          dbName ? [dbName] : []
+        );
+        const tableCommentMap = new Map<string, string>();
+        for (const r of (Array.isArray(tblRows) ? tblRows : []) as Array<Record<string, unknown>>) {
+          tableCommentMap.set(`${String(r.sch || '')}.${String(r.tbl || '')}`, String(r.cmt || ''));
+        }
         const tableMap = new Map<string, TableColumnSchema[]>();
         for (const r of (Array.isArray(colRows) ? colRows : []) as Array<Record<string, unknown>>) {
           const tblName = String(r.tbl || '');
@@ -555,7 +565,8 @@ export async function syncSchemaAndLineage(
         }
         const tables: TableSchemaInfo[] = Array.from(tableMap.entries()).map(([table, columns]) => ({
           table,
-          tableType: 'BASE TABLE',
+          tableType: 'BASE TABLE' as const,
+          comment: tableCommentMap.get(table) || undefined,
           columns,
         }));
         const nodes: LineageNode[] = tables.map((t) => ({
@@ -616,29 +627,69 @@ export async function syncSchemaAndLineage(
     try {
       const colRes = await pool
         .request()
-        .query("SELECT TOP 500 TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, DATA_TYPE AS dtype, IS_NULLABLE AS nul FROM INFORMATION_SCHEMA.COLUMNS ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION");
+        .query(
+          "SELECT TOP 500 TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, COLUMN_NAME AS col, DATA_TYPE AS dtype, IS_NULLABLE AS nul, COLUMNPROPERTY(OBJECT_ID(TABLE_SCHEMA + '.' + TABLE_NAME), COLUMN_NAME, 'IsIdentity') AS is_ident FROM INFORMATION_SCHEMA.COLUMNS ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION"
+        );
       const fkRes = await pool
         .request()
         .query("SELECT TOP 200 OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS rsch, OBJECT_NAME(fk.referenced_object_id) AS rtbl, OBJECT_SCHEMA_NAME(fk.parent_object_id) AS sch, OBJECT_NAME(fk.parent_object_id) AS tbl, COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS col FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id");
+      // 主键与字段/表注释（MS_Description 扩展属性），对齐 AskTable 的「库注释」来源
+      const pkRes = await pool
+        .request()
+        .query(
+          "SELECT TOP 200 s.name AS sch, t.name AS tbl, c.name AS col FROM sys.indexes i JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id JOIN sys.tables t ON t.object_id = i.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE i.is_primary_key = 1"
+        );
+      const descRes = await pool
+        .request()
+        .query(
+          "SELECT TOP 500 s.name AS sch, t.name AS tbl, c.name AS col, ep.value AS cmt FROM sys.extended_properties ep JOIN sys.columns c ON ep.major_id = c.object_id AND ep.minor_id = c.column_id JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE ep.name = 'MS_Description'"
+        );
+      const tblDescRes = await pool
+        .request()
+        .query(
+          "SELECT TOP 300 s.name AS sch, t.name AS tbl, ep.value AS cmt FROM sys.extended_properties ep JOIN sys.tables t ON ep.major_id = t.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE ep.minor_id = 0 AND ep.name = 'MS_Description'"
+        );
+
+      const commentMap = new Map<string, string>();
+      for (const r of (descRes.recordset || []) as Array<Record<string, unknown>>) {
+        commentMap.set(`${String(r.sch || 'dbo')}.${String(r.tbl || '')}.${String(r.col || '')}`, String(r.cmt || ''));
+      }
+      const tableCommentMap = new Map<string, string>();
+      for (const r of (tblDescRes.recordset || []) as Array<Record<string, unknown>>) {
+        tableCommentMap.set(`${String(r.sch || 'dbo')}.${String(r.tbl || '')}`, String(r.cmt || ''));
+      }
+      const pkMap = new Map<string, string>();
+      for (const r of (pkRes.recordset || []) as Array<Record<string, unknown>>) {
+        pkMap.set(`${String(r.sch || 'dbo')}.${String(r.tbl || '')}.${String(r.col || '')}`, String(r.col || ''));
+      }
 
       const tableMap = new Map<string, TableColumnSchema[]>();
       for (const r of (colRes.recordset || []) as Array<Record<string, unknown>>) {
         const tblName = String(r.tbl || '');
         if (filterSet.size > 0 && !filterSet.has(tblName.toLowerCase())) continue;
-        const full = `${dbName || 'crm_dw'}.${String(r.sch || 'dbo')}.${tblName}`;
+        const sch = String(r.sch || 'dbo');
+        const full = `${dbName || 'crm_dw'}.${sch}.${tblName}`;
         const list = tableMap.get(full) || [];
+        const colName = String(r.col || '');
         list.push({
-          name: String(r.col || ''),
+          name: colName,
           dataType: String(r.dtype || '').toUpperCase(),
           nullable: String(r.nul || 'YES') === 'YES',
+          key: pkMap.has(`${sch}.${tblName}.${colName}`) ? 'PK' : '',
+          comment: commentMap.get(`${sch}.${tblName}.${colName}`) || '',
         });
         tableMap.set(full, list);
       }
-      const tables: TableSchemaInfo[] = Array.from(tableMap.entries()).map(([table, columns]) => ({
-        table,
-        tableType: 'BASE TABLE',
-        columns,
-      }));
+      const tables: TableSchemaInfo[] = Array.from(tableMap.entries()).map(([table, columns]) => {
+        const parts = table.split('.');
+        const short = parts.slice(-2).join('.');
+        return {
+          table,
+          tableType: 'BASE TABLE' as const,
+          comment: tableCommentMap.get(short) || undefined,
+          columns,
+        };
+      });
       if (tables.length === 0) {
         return buildFallbackSchemaLineage('mssql', selectedTables);
       }
