@@ -55,6 +55,15 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.11.0 — 对话问数打通真实只读 SQL 执行链路（RLS 前置注入 + 报错自动修正重试）
+- **真实问数链路 (`apps/web/src/lib/liveAsk.ts` + `/api/ask`)**：当对话请求携带已登记连接 id 与已同步的表语义时，不再只返回内置演示指标，而是走「表语义 → NL2SQL（大模型或本地模板）→ 只读/表存在/禁止 `SELECT *` 校验 → 按角色注入 RLS → 只读执行 → 结果行 PII 脱敏 → 摘要生成」完整链路；对话页「数据表」页签与 CSV 导出直接展示这批真实结果行。
+- **权限在查询执行前改写 (`ROLE_RLS`)**：管理层注入 `region_code IN CN_EAST`、执行层注入 `owner_user_id = u_1028`；找不到角色对应的行过滤字段时直接拦截（`RLS_FIELD_NOT_FOUND`），不降级为全表查询。
+- **报错回传模型修正**：SQL 执行因字段/语法错误失败时，把数据库错误原文回传模型修正后重试一次（`attempts` 与执行链路中标注）；策略类拦截（表白名单、敏感列、`SELECT *`、缺角色变量）不重试，直接拦截返回。
+- **SQL 泄露防护**：真实结果 DTO 对管理层/执行层仍做 `stripSensitiveDtoForRole` 物理剥离 `sql`、`debugMeta` 等字段（单元测试断言），分析师保留完整 SQL 与调试信息。
+- **对话请求携带连接上下文**：`createChat` 自动取当前数据源在服务端的连接 id 与该数据源已同步的表字段语义一并提交，未登记连接时保持原有演示结果路径不变。
+- **单元测试**：新增 4 条用例覆盖 live 链路连接缺失拦截、RLS 字段缺失拦截、`/api/ask` 路由选择与 SQL 物理剥离（共 11 个测试文件、86 条用例）。
+
+
 ### v0.10.0 — 对齐 AskTable 核心链路：服务端连接登记、元数据同步与画像、NL2SQL、限流重试、真实结果集
 - **服务端连接登记（`connectionStore.ts` + `/api/connections`）**：连接密码只保存在服务端进程内存中，前端只拿 `connectionId`；`/api/connectors/test`、`/api/connectors/tables`、`/api/connectors/schema`、`/api/connectors/query`、`/api/datasources/profile`、`/api/sql/generate` 均支持 `connectionId`，避免密码落入浏览器存储。
 - **表清单与字段注释同步（`connectorCatalog.ts` / `dbConnector.ts` + `/api/connectors/tables`）**：MySQL 读取 `information_schema.TABLES/COLUMNS/KEY_COLUMN_USAGE`，SQL Server 读取 `sys.tables` + `sys.extended_properties(MS_Description)` + 主外键，返回表/视图、行数估算、表注释、字段注释与主外键类型。
