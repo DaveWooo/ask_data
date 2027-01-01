@@ -300,3 +300,55 @@ describe('NL2SQL 提示词注入训练集与值索引', () => {
     expect(res.ok).toBe(true);
   });
 });
+
+describe('Golden SQL 收录同步写入训练集', () => {
+  it('writes a training sample when /api/golden/save succeeds and reports duplicates', async () => {
+    clearSemanticStore();
+    const { POST: goldenPost } = await import('@/app/api/golden/save/route');
+    const payload = {
+      question: '漏斗宽表记录数',
+      sql: 'SELECT COUNT(*) AS cnt FROM crm_dw.dbo.dws_crm_opp_funnel_wide;',
+      dialect: 'tsql',
+      dataset: 'canvas',
+    };
+    const first = await goldenPost(
+      new Request('http://localhost:8086/api/golden/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    );
+    const firstJson = (await first.json()) as { ok: boolean; training?: { ok: boolean; sampleId?: string } };
+    expect(first.status).toBe(200);
+    expect(firstJson.ok).toBe(true);
+    expect(firstJson.training?.ok).toBe(true);
+    expect(listTrainingSamples('canvas')).toHaveLength(1);
+
+    const dup = await goldenPost(
+      new Request('http://localhost:8086/api/golden/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    );
+    const dupJson = (await dup.json()) as { ok: boolean; training?: { ok: boolean; code?: string } };
+    expect(dupJson.ok).toBe(true);
+    expect(dupJson.training?.ok).toBe(false);
+    expect(dupJson.training?.code).toBe('DUPLICATE_QUESTION');
+    expect(listTrainingSamples('canvas')).toHaveLength(1);
+  });
+
+  it('does not write a training sample when the SQL fails validation', async () => {
+    clearSemanticStore();
+    const { POST: goldenPost } = await import('@/app/api/golden/save/route');
+    const res = await goldenPost(
+      new Request('http://localhost:8086/api/golden/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: '全字段', sql: 'SELECT * FROM crm_dw.dbo.dws_crm_opp_funnel_wide;', dataset: 'canvas' }),
+      })
+    );
+    expect(res.status).toBe(400);
+    expect(listTrainingSamples('canvas')).toHaveLength(0);
+  });
+});

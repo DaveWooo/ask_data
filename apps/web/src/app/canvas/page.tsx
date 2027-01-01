@@ -119,6 +119,8 @@ export default function CanvasPage() {
                       sql: activeNode.sql[state.selectedDialect],
                       dialect: state.selectedDialect,
                       tags: ['canvas', activeNode.kind],
+                      // 同时写入服务端训练集（问题 + 正确 SQL），供 NL2SQL 作为 few-shot 参考
+                      dataset: activeNode.sql[state.selectedDialect].match(/from\s+([\w.]+)/i)?.[1] || 'canvas',
                     }),
                   })
                     .then((r) => r.json())

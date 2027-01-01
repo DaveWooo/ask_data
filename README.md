@@ -55,6 +55,11 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.13.1 — Golden SQL 收录直写训练集、NL2SQL few-shot 闭环
+- **分析画卷「收录 Golden SQL」直写服务端训练集 (`/api/golden/save` + `semanticStore.ts`)**：通过只读 / 禁 `SELECT *` / 表名带 schema 校验后，样本同步写入训练集（问题 + SQL），返回 `training.sampleId`；问题重复时返回 `DUPLICATE_QUESTION` 但不影响 Golden SQL 本身收录成功。
+- **画布入口透传数据源标识**：从当前节点 SQL 的 `FROM` 表名推断 `dataset`，训练样本按数据源隔离，NL2SQL 提示词按数据源召回相似样本。
+- **单元测试**：新增 2 条用例覆盖 Golden SQL 直写训练集与失败不落库（共 12 个测试文件、102 条用例）。
+
 ### v0.13.0 — 服务端训练集（few-shot）、AI 字段值索引、SQL 静态性能分析
 - **训练集服务端实现 (`semanticStore.ts` + `/api/training`)**：支持「问题 + 正确 SQL」样本的保存、列表、相似问题召回、启用/停用与删除；保存校验对齐 AskTable：只读、禁用 `SELECT *`、表名必须 `schema.table`、同一数据源问题不可重复；`/api/training?question=` 返回相似样本召回。
 - **AI Value Index (`semanticStore.ts` + `/api/indexes`)**：基于数据画像采样值为字符串字段建立去重值索引（单值 ≤ 256、去重上限 50000、单数据源 10 个索引字段，超限返回明确错误码）；数据源详情页「构建 Value Index」改为真实构建，完成后给出每个字段的成功/失败明细。
