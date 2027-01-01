@@ -435,6 +435,10 @@ export function maskEmail(val: string): string {
   });
 }
 
+export function maskBankCard(val: string): string {
+  return val.replace(/(\d{4})\d{8,12}(\d{4})/g, '$1********$2');
+}
+
 export function maskName(val: string): string {
   const s = val.trim();
   if (s.length <= 1) return s;
@@ -456,8 +460,10 @@ export function maskRowPii(
       out[key] = maskEmail(raw);
     } else if (explicit === '人名' || (!explicit && /contact_name|联系人|姓名/i.test(key))) {
       out[key] = maskName(raw);
-    } else if (explicit === '身份证号') {
+    } else if (explicit === '身份证号' || (!explicit && /id_card|identity|身份证/i.test(key))) {
       out[key] = raw.replace(/(\d{3})\d{11}(\d{4}|\d{3}[Xx])/g, '$1***********$2');
+    } else if (explicit === '银行卡号' || (!explicit && /bank_card|card_no|银行卡/i.test(key))) {
+      out[key] = maskBankCard(raw);
     } else {
       out[key] = raw;
     }

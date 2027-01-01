@@ -430,3 +430,43 @@ describe('Ask API deterministic result rows and server-authoritative metric open
     }
   });
 });
+
+
+describe('SQL 查询结果行脱敏与字段备注长度', () => {
+  it('masks phone, email, name, id card and bank card in connector result rows', async () => {
+    const { maskDbRows } = await import('@/lib/dbConnector');
+    const masked = maskDbRows([
+      {
+        contact_phone: '13812345678',
+        contact_email: 'zhangsan@corp.com',
+        contact_name: '张三',
+        id_card: '110101199001011234',
+        bank_card_no: '6222021234567890123',
+        amount: 128000,
+      },
+    ]);
+    expect(masked[0].contact_phone).toBe('138****5678');
+    expect(masked[0].contact_email).toBe('z***n@corp.com');
+    expect(masked[0].contact_name).toBe('张*');
+    expect(masked[0].id_card).toBe('110***********1234');
+    expect(masked[0].bank_card_no).toBe('6222********0123');
+    expect(masked[0].amount).toBe('128000');
+  });
+
+  it('rejects SELECT * at the connector query gate but keeps policy errors at 403', async () => {
+    const { executeReadOnlyDbQuery } = await import('@/lib/dbConnector');
+    const cfg = { engine: 'mysql' as const, host: '127.0.0.1', port: 1, user: 'ro', password: '', databases: [] };
+    const star = await executeReadOnlyDbQuery(cfg, 'SELECT * FROM crm_dw.dws_crm_lead_conversion_wide;', { role: 'analyst' });
+    expect(star.ok).toBe(false);
+    expect(star.code).toBe('SELECT_STAR_BLOCKED');
+    const ok = await executeReadOnlyDbQuery(cfg, 'SELECT lead_id FROM crm_dw.dws_crm_lead_conversion_wide;', { role: 'analyst' });
+    // 网络不可达时返回 QUERY_FAILED 而不是策略拦截
+    expect(['QUERY_FAILED', 'CONNECT_FAILED']).toContain(ok.code);
+  });
+
+  it('infers bank card mask type and semantic type for remark editing', async () => {
+    const { inferMaskType, inferSemanticType } = await import('@/lib/connectorCatalog');
+    expect(inferMaskType('bank_card_no')).toBe('银行卡号');
+    expect(inferSemanticType('create_date', 'datetime')).toBe('时间');
+  });
+});

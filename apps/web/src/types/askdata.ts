@@ -110,7 +110,7 @@ export interface FieldMeta {
   src: '人工' | '库注释' | 'AI';
   aiIndex: boolean;
   indexedCnt: number;
-  mask: '未启用' | '手机号' | '邮箱' | '人名' | '身份证号';
+  mask: '未启用' | '手机号' | '邮箱' | '人名' | '身份证号' | '银行卡号';
   hidden: boolean;
 }
 

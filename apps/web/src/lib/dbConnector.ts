@@ -11,6 +11,8 @@ import {
 } from '@/lib/connectorCatalog';
 import {
   injectRowLevelSecurity,
+  maskRowPii,
+  validateNoSelectStar,
   validateReadOnlySql,
   validateTableAndColumnPolicy,
 } from '@/lib/securityGateway';
@@ -191,6 +193,21 @@ export function sanitizeConnectorDto(cfg: DbConnectorConfig): SanitizedDbConnect
   };
 }
 
+
+/** 查询结果行的 PII 脱敏（手机/邮箱/人名/身份证/银行卡），仅影响返回给前端的值 */
+export function maskDbRows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return rows.map((row) => {
+    const strRow: Record<string, string> = {};
+    for (const [k, v] of Object.entries(row)) {
+      strRow[k] = v == null ? '' : String(v);
+    }
+    const masked = maskRowPii(strRow);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(masked)) out[k] = v;
+    return out;
+  });
+}
+
 function buildSafeReadOnlySql(
   sql: string,
   engine: ConnectorEngine,
@@ -204,6 +221,10 @@ function buildSafeReadOnlySql(
   const pol = validateTableAndColumnPolicy(sql, role);
   if (!pol.ok) {
     return { ok: false, code: pol.code || 'POLICY_DENIED', error: pol.reason || '策略拦截' };
+  }
+  const noStar = validateNoSelectStar(sql);
+  if (!noStar.ok) {
+    return { ok: false, code: noStar.code || 'SELECT_STAR_BLOCKED', error: noStar.reason || '请显式列出需要查询的字段' };
   }
   const dialect: SqlDialect = engine === 'mssql' ? 'tsql' : 'mysql';
   let safeSql = sql.trim().replace(/;+\s*$/, '');
@@ -402,7 +423,8 @@ export async function executeReadOnlyDbQuery(
       });
       try {
         const [rows] = await conn.query(safe.sql);
-        const list = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+        const rawList = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+        const list = maskDbRows(rawList);
         const columns = list.length > 0 ? Object.keys(list[0]) : [];
         return {
           ok: true,
@@ -450,7 +472,7 @@ export async function executeReadOnlyDbQuery(
     await pool.connect();
     try {
       const res = await pool.request().query(safe.sql);
-      const list = (res.recordset || []) as Array<Record<string, unknown>>;
+      const list = maskDbRows((res.recordset || []) as Array<Record<string, unknown>>);
       const columns = list.length > 0 ? Object.keys(list[0]) : [];
       return {
         ok: true,

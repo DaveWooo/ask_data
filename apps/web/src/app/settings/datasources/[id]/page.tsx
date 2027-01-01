@@ -27,6 +27,7 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
     toggleFieldAiIndex,
     setFieldMask,
     updateFieldRemark,
+    updateTableRemark,
     toggleFieldHidden,
     optimizeTableRemark,
     showToast,
@@ -186,11 +187,12 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
   const handleSyncLineage = async () => {
     setSyncing(true);
     try {
-      const engine = ds.type === 'tsql' ? 'mssql' : ds.type === 'databricks' ? 'databricks' : 'mysql';
+      const engine = engineKey;
+      const targets = liveTables.length > 0 ? liveTables.map((t) => t.fullName) : tableList;
       const res = await fetch('/api/connectors/schema', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ engine, tables: tableList }),
+        body: JSON.stringify({ engine, tables: targets, ...(connId ? { connectionId: connId } : {}) }),
       });
       const json = (await res.json()) as SchemaLineageSnapshot;
       setLineageData(json);
@@ -370,7 +372,13 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                     </button>
                   </div>
                 </div>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--fg-secondary)' }}>{meta.remark}</p>
+                <input
+                  className="input"
+                  value={meta.remark}
+                  onChange={(e) => updateTableRemark(activeTableName, e.target.value)}
+                  placeholder="表备注：一行代表什么、粒度与排除条件（最多 255 字）"
+                  maxLength={255}
+                />
               </div>
 
               <div className="table-wrap">
@@ -397,6 +405,8 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                           <input
                             className="input"
                             value={f.remark}
+                            maxLength={255}
+                            title="人工备注优先级最高，最多 255 字"
                             onChange={(e) => updateFieldRemark(activeTableName, idx, e.target.value)}
                           />
                         </td>
@@ -418,6 +428,7 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                             <option value="邮箱">邮箱</option>
                             <option value="人名">人名</option>
                             <option value="身份证号">身份证号</option>
+                            <option value="银行卡号">银行卡号</option>
                           </select>
                         </td>
                         <td>

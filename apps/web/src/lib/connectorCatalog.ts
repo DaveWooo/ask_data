@@ -641,6 +641,7 @@ export function inferMaskType(name: string): FieldMeta['mask'] {
   if (/email|邮箱/.test(n)) return '邮箱';
   if (/contact_name|联系人|姓名/.test(n)) return '人名';
   if (/id_card|identity|身份证/.test(n)) return '身份证号';
+  if (/bank_card|card_no|银行卡/.test(n)) return '银行卡号';
   return '未启用';
 }
 

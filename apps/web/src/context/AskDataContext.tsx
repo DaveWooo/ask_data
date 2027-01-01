@@ -55,6 +55,7 @@ interface AskDataContextValue {
   toggleFieldAiIndex: (tableName: string, idx: number) => void;
   setFieldMask: (tableName: string, idx: number, mask: FieldMeta['mask']) => void;
   updateFieldRemark: (tableName: string, idx: number, remark: string) => void;
+  updateTableRemark: (tableName: string, remark: string) => void;
   toggleFieldHidden: (tableName: string, idx: number) => void;
   optimizeTableRemark: (tableName: string) => void;
   toggleMetric: (id: string, target: 'mgmt' | 'exec') => void;
@@ -774,6 +775,17 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const updateTableRemark = useCallback((tableName: string, remark: string) => {
+    setState((prev) => {
+      const tbl = prev.tableMeta[tableName];
+      if (!tbl) return prev;
+      return {
+        ...prev,
+        tableMeta: { ...prev.tableMeta, [tableName]: { ...tbl, remark, remarkSrc: '人工' as const } },
+      };
+    });
+  }, []);
+
   const optimizeTableRemark = useCallback(
     (tableName: string) => {
       setState((prev) => {
@@ -1292,6 +1304,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         toggleFieldAiIndex,
         setFieldMask,
         updateFieldRemark,
+        updateTableRemark,
         toggleFieldHidden,
         optimizeTableRemark,
         toggleMetric,
