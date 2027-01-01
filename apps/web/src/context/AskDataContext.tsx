@@ -76,6 +76,12 @@ interface AskDataContextValue {
   exportSemanticYaml: () => Promise<void>;
   importCsvAnalysis: (fileName: string, csvText: string) => Promise<string | null>;
   addDataSource: (item: { name: string; type: SqlDialect; tables: number; desc: string; protection?: string }) => string;
+  /** 将服务端同步到的表结构写入语义元数据（覆盖同名表） */
+  importTableMeta: (tables: Record<string, import('@/types/askdata').TableMeta>) => void;
+  /** 清空某数据源下的语义元数据 */
+  removeTableMeta: (tableNames: string[]) => void;
+  registerConnection: (connId: string, dsId: string) => void;
+  getConnectionId: (dsId: string) => string | undefined;
 }
 
 const AskDataContext = createContext<AskDataContextValue | null>(null);
@@ -180,6 +186,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
       let summary = '已基于当前角色 RLS 权限与统一语义口径完成统计分析（0 客户明细行出域）。';
       let blocked = false;
       let latency = state.thinkMode === 'deep' ? '2.14s' : '1.12s';
+      let resultColumns: string[] | undefined;
+      let resultRows: Array<Array<string | number | null>> | undefined;
+      let resultNote: string | undefined;
+      let rowCount: number | undefined;
       let traceSteps = [
         { name: '语义与指标检索', ms: '160ms', detail: `命中指标「${matchedMetric.name}」` },
         {
@@ -207,11 +217,32 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
           }),
         });
         if (res.ok) {
-          const data = await res.json();
+          const data = (await res.json()) as {
+            blocked?: boolean;
+            summary?: string;
+            latency?: string;
+            traceSteps?: Array<{ name: string; ms: string; detail: string }>;
+            columns?: string[];
+            data?: { columns?: string[]; rows?: Array<Array<string | number | null>>; rowCount?: number };
+            resultNote?: string;
+            rowCount?: number;
+          };
           blocked = !!data.blocked;
           if (data.summary) summary = data.summary;
           if (data.latency) latency = data.latency;
           if (Array.isArray(data.traceSteps)) traceSteps = data.traceSteps;
+          if (Array.isArray(data.columns)) resultColumns = data.columns;
+          else if (Array.isArray(data.data?.columns)) resultColumns = data.data.columns;
+          if (Array.isArray(data.data?.rows)) resultRows = data.data.rows;
+          if (typeof data.resultNote === 'string') resultNote = data.resultNote;
+          rowCount =
+            typeof data.rowCount === 'number'
+              ? data.rowCount
+              : typeof data.data?.rowCount === 'number'
+              ? data.data.rowCount
+              : resultRows
+              ? resultRows.length
+              : undefined;
         }
       } catch {
         // Offline graceful fallback
@@ -234,6 +265,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         skillUsed: skill || null,
         thinkMode: state.thinkMode,
         traceSteps,
+        resultColumns,
+        resultRows,
+        resultNote,
+        rowCount,
       };
 
       setState((prev) => ({
@@ -1183,6 +1218,38 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const importTableMeta = useCallback(
+    (tables: Record<string, import('@/types/askdata').TableMeta>) => {
+      setState((prev) => ({
+        ...prev,
+        tableMeta: { ...prev.tableMeta, ...tables },
+      }));
+      const count = Object.keys(tables).length;
+      showToast(`已写入 ${count} 张表的字段语义元数据`);
+    },
+    [showToast]
+  );
+
+  const removeTableMeta = useCallback((tableNames: string[]) => {
+    setState((prev) => {
+      const next = { ...prev.tableMeta };
+      for (const t of tableNames) delete next[t];
+      return { ...prev, tableMeta: next };
+    });
+  }, []);
+
+  const registerConnection = useCallback((connId: string, dsId: string) => {
+    setState((prev) => ({
+      ...prev,
+      connections: { ...(prev.connections || {}), [dsId]: connId },
+    }));
+  }, []);
+
+  const getConnectionId = useCallback(
+    (dsId: string): string | undefined => state.connections?.[dsId],
+    [state.connections]
+  );
+
   return (
     <AskDataContext.Provider
       value={{
@@ -1246,6 +1313,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         exportSemanticYaml,
         importCsvAnalysis,
         addDataSource,
+        importTableMeta,
+        removeTableMeta,
+        registerConnection,
+        getConnectionId,
       }}
     >
       {children}

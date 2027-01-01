@@ -85,13 +85,25 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
   const activeTab = resultTab === 'sql' && state.role !== 'analyst' ? 'chart' : resultTab;
 
   const isRoi = chat.chart === 'roi';
-  const tableCols = isRoi
+  const hasServerResult = Array.isArray(chat.resultColumns) && chat.resultColumns.length > 0;
+  const tableCols = hasServerResult
+    ? chat.resultColumns!
+    : isRoi
     ? ['渠道名称', 'CPL 线索成本', '渠道 ROI', '有效线索数', '归因赢单额']
     : ['统计月份', '商机赢单率', '已关单总量', '赢单数', '环比变化'];
-  const tableRows = isRoi ? ROI_ROWS : WIN_RATE_ROWS;
+  const tableRows: Array<Array<string | number | null>> = hasServerResult
+    ? chat.resultRows || []
+    : isRoi
+    ? ROI_ROWS
+    : WIN_RATE_ROWS;
+
+  const csvCell = (v: string | number | null) => {
+    const s = v == null ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
 
   const handleExportCsv = () => {
-    const csv = [tableCols.join(','), ...tableRows.map((r) => r.join(','))].join('\n');
+    const csv = [tableCols.map(csvCell).join(','), ...tableRows.map((r) => r.map(csvCell).join(','))].join('\n');
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -103,7 +115,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
   };
 
   const handleCopyTable = () => {
-    const tsv = [tableCols.join('\t'), ...tableRows.map((r) => r.join('\t'))].join('\n');
+    const tsv = [tableCols.join('\t'), ...tableRows.map((r) => r.map((v) => (v == null ? '' : String(v))).join('\t'))].join('\n');
     navigator.clipboard?.writeText(tsv).catch(() => {});
     showToast('已复制表格内容，可直接粘贴至 Excel');
   };
@@ -223,21 +235,35 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
           )}
 
           {activeTab === 'table' && (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>{tableCols.map((c) => <th key={c}>{c}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {tableRows.map((row, idx) => (
-                    <tr key={idx}>
-                      {row.map((cell, ci) => (
-                        <td key={ci} className={ci > 0 ? 'tabular-nums' : undefined}>{cell}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="stack-sm">
+              {hasServerResult && chat.resultNote && (
+                <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{chat.resultNote}</div>
+              )}
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>{tableCols.map((c) => <th key={c} className="mono">{c}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {tableRows.map((row, idx) => (
+                      <tr key={idx}>
+                        {row.map((cell, ci) => (
+                          <td key={ci} className={ci > 0 ? 'tabular-nums' : undefined}>
+                            {cell == null ? '' : String(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {tableRows.length === 0 && (
+                      <tr>
+                        <td colSpan={Math.max(1, tableCols.length)} style={{ color: 'var(--fg-muted)' }}>
+                          暂无结果行（可能受权限范围限制或指标为敏感草稿）
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

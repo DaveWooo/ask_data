@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 import { INITIAL_STATE } from '@/data/seed';
 import type { AuditLogStep, Role, ThinkMode } from '@/types/askdata';
-import { stripSensitiveDtoForRole } from '@/lib/securityGateway';
+import { maskRowPii, stripSensitiveDtoForRole } from '@/lib/securityGateway';
 import { loadSemanticRepository, resolveMetricForQuestion } from '@/lib/semanticLayer';
 import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsEngine';
+import { buildMetricResultTable } from '@/lib/metricResults';
+import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
 
 interface AskRequestBody {
   question?: string;
@@ -92,12 +94,9 @@ export async function POST(req: Request) {
 
     const metricCode = body.metricCode || resolved.metric?.code || 'opp_win_rate';
     const metricName = body.metricName || resolved.metric?.name || '商机赢单率';
-    const metricOpen =
-      role === 'analyst'
-        ? true
-        : typeof body.metricOpen === 'boolean'
-        ? body.metricOpen
-        : resolved.isAuthorized;
+    // 服务端权威判定：非分析师能否查询该指标只取决于服务端语义库的开放配置，
+    // 不再信任客户端传入的 metricOpen，避免前端篡改绕过指标开放策略。
+    const metricOpen = role === 'analyst' ? true : resolved.isAuthorized;
 
     if (!metricOpen && role !== 'analyst') {
       const traceSteps: AuditLogStep[] = [
@@ -127,50 +126,43 @@ export async function POST(req: Request) {
 
     let summary = buildDeterministicSummary(metricCode, metricName, role);
     let llmUsed = false;
+    let llmAttempts = 0;
+    let llmModel = '';
 
-    const baseUrl = process.env.LLM_BASE_URL;
-    const apiKey = process.env.LLM_API_KEY;
-    const model = process.env.LLM_CHAT_MODEL || process.env.LLM_MODEL || 'deepseek-chat';
-    if (baseUrl && apiKey && process.env.PRIVACY_MODE !== 'off') {
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        const llmRes = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+    const metricResult = buildMetricResultTable(metricCode);
+    const resultColumns = metricResult.table.columns;
+    // 聚合结果仍统一走 PII 掩码兜底，避免任何表结构中夹带 PII 列明文返回
+    const maskedRows = metricResult.table.rows.map((row) => {
+      const record: Record<string, string> = {};
+      resultColumns.forEach((c, i) => {
+        record[c] = row[i] == null ? '' : String(row[i]);
+      });
+      const masked = maskRowPii(record);
+      return resultColumns.map((c) => masked[c]);
+    });
+
+    if (isLlmConfigured()) {
+      const llm = await chatCompletion(
+        [
+          {
+            role: 'system',
+            content:
+              '你是 AskData CRM 数据分析助手。当前处于 metadata_only 隐私模式，不得编造或输出任何表名、字段名或 SQL 语句；仅基于提供的聚合结论摘要用 2~3 句简洁中文回答业务问题。',
           },
-          body: JSON.stringify({
-            model,
-            temperature: 0.2,
-            max_tokens: 260,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  '你是 AskData CRM 数据分析助手。当前处于 metadata_only 隐私模式，不得编造或输出任何表名、字段名或 SQL 语句；仅基于提供的聚合结论摘要用 2~3 句简洁中文回答业务问题。',
-              },
-              {
-                role: 'user',
-                content: `用户角色：${ROLE_SCOPE[role]}\n问题：${question}\n命中指标：${metricName}\n技能：${skill || '通用问数'}\n聚合结果事实：${summary}`,
-              },
-            ],
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        if (llmRes.ok) {
-          const json = (await llmRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
-          const content = json.choices?.[0]?.message?.content?.trim();
-          if (content) {
-            summary = content;
-            llmUsed = true;
-          }
-        }
-      } catch {
-        // Fallback to deterministic summary silently
+          {
+            role: 'user',
+            content: `用户角色：${ROLE_SCOPE[role]}\n问题：${question}\n命中指标：${metricName}\n技能：${skill || '通用问数'}\n聚合结果事实：${summary}`,
+          },
+        ],
+        { maxTokens: 260, temperature: 0.2, deadlineMs: 20_000 }
+      );
+      llmAttempts = llm.attempts;
+      llmModel = llm.model;
+      if (llm.ok && llm.content) {
+        summary = llm.content;
+        llmUsed = true;
       }
+      // 限流/网络错误时已在 llmClient 内按指数退避重试；最终失败则静默回退本地确定性摘要
     }
 
     const traceSteps: AuditLogStep[] = [
@@ -185,13 +177,15 @@ export async function POST(req: Request) {
         detail:
           role === 'analyst'
             ? '分析师全量调试模式（允许查看三方言 SQL）'
-            : `强制注入 ${ROLE_SCOPE[role]}，DTO 物理剥离 SQL 与表名`,
+            : `强制注入 ${ROLE_SCOPE[role]}，DTO 物理剥离 SQL 与表名${metricResult.table.rows.length > 0 ? `，已返回 ${maskedRows.length} 行脱敏聚合结果` : ''}`,
       },
       {
         name: '本地沙箱计算与总结',
         ms: thinkMode === 'deep' ? '1420ms' : '790ms',
         detail: llmUsed
-          ? `已调用 ${model}（metadata_only，0 客户明细行出域）`
+          ? `已调用 ${llmModel}（metadata_only，0 客户明细行出域${llmAttempts > 1 ? `，限流重试 ${llmAttempts - 1} 次` : ''}）`
+          : llmAttempts > 0
+          ? `模型调用失败（已重试 ${llmAttempts} 次），回退 Shapley/OLS 本地确定性引擎`
           : 'Shapley/OLS 本地确定性引擎（0 客户明细行出域）',
       },
     ];
@@ -202,12 +196,22 @@ export async function POST(req: Request) {
       summary,
       traceSteps,
       matchedMetricCode: metricCode,
+      matchedMetricName: metricName,
+      resultNote: metricResult.note,
+      data: {
+        columns: resultColumns,
+        rows: maskedRows,
+        rowCount: maskedRows.length,
+      },
+      rowCount: maskedRows.length,
+      columns: resultColumns,
       sql: resolved.metric?.sqls?.tsql,
       sourceTable: resolved.metric?.domain,
       debugMeta: {
         metricCode,
-        model: llmUsed ? model : 'deterministic-sandbox',
+        model: llmUsed ? llmModel : 'deterministic-sandbox',
         privacyMode: 'metadata_only',
+        llmAttempts,
       },
     };
 

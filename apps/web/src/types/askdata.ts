@@ -297,6 +297,11 @@ export interface ChatTurn {
   skillUsed?: string | null;
   thinkMode?: ThinkMode;
   traceSteps?: AuditLogStep[];
+  /** 服务端真实返回的聚合结果集（列与行），用于结果区表格/导出/保存 */
+  resultColumns?: string[];
+  resultRows?: Array<Array<string | number | null>>;
+  resultNote?: string;
+  rowCount?: number;
 }
 
 export interface ModalPayload {
@@ -349,4 +354,6 @@ export interface AskDataState {
   members: MemberItem[];
   modelGroups: ModelGroup[];
   chats: ChatTurn[];
+  /** 数据源 id -> 服务端连接登记 id（密码只保存在服务端内存） */
+  connections?: Record<string, string>;
 }

@@ -972,6 +972,28 @@
     // =========================================================================
     // View: ChatBI Conversation + /results action bar + Feedback loop
     // =========================================================================
+    function protoMetricResult(code) {
+      const tables = {
+        opp_win_rate: { note: '商机赢单率按月份统计（已关单商机）', cols: ['month', 'win_rate_pct', 'closed_cnt', 'won_cnt'], rows: [['2026-11', '28.4%', 142, 40], ['2026-10', '32.6%', 151, 49], ['2026-09', '34.0%', 148, 50], ['2026-08', '32.1%', 121, 39]] },
+        lead_channel_roi: { note: '近 30 天各渠道 ROI 聚合结果（按 ROI 降序）', cols: ['channel_name', 'cpl_cny', 'roi_x', 'valid_lead_cnt', 'attributed_won_cny'], rows: [['行业峰会', 420, '4.2x', 68, 1180000], ['老客转介绍', 180, '3.8x', 54, 890000], ['官网自然流量', 260, '2.9x', 112, 640000], ['搜索引擎 SEM', 640, '1.7x', 196, 410000], ['信息流投放', 980, '0.6x', 342, 205000]] },
+        valid_lead_rate: { note: '有效线索率按月份统计', cols: ['month', 'valid_lead_rate_pct', 'valid_lead_cnt', 'total_lead_cnt'], rows: [['2026-11', '68.4%', 684, 1000], ['2026-10', '66.3%', 663, 1000], ['2026-09', '64.9%', 649, 1000]] },
+        mql_to_sql_rate: { note: 'MQL → SQL 同期群转化率（按创建月）', cols: ['cohort_month', 'mql_cnt', 'sql_cnt', 'mql_to_sql_pct'], rows: [['2026-11', 210, 73, '34.8%'], ['2026-10', 198, 63, '31.8%'], ['2026-09', 205, 70, '34.1%']] },
+        opp_avg_acv: { note: '已赢单商机平均年化合同金额（按产品线）', cols: ['product_line', 'acv_wan', 'won_cnt'], rows: [['企业版', '32.4', 18], ['专业版', '14.8', 26], ['基础版', '6.2', 41]] },
+        unfollowed_high_intent_cnt: { note: 'A/B 级高意向且超 14 天未跟进商机', cols: ['opportunity_owner', 'stale_opp_cnt'], rows: [['直销二部 · 陈思琪', 7], ['大客户部 · 周明', 6], ['直销一部 · 李然', 5]] },
+        sales_gross_margin: { note: '内部财务试算：仅数据分析师可见', cols: ['opp_owner_name', 'margin_pct'], rows: [] }
+      };
+      return tables[code] || tables.opp_win_rate;
+    }
+
+    function protoResultTableHtml(code) {
+      const t = protoMetricResult(code);
+      const head = t.cols.map(c => `<th class="px-3 py-2 font-medium mono">${c}</th>`).join('');
+      const body = t.rows.length
+        ? t.rows.map(r => `<tr>${r.map((v, i) => `<td class="px-3 py-2 ${i > 0 ? 'tabular-nums' : ''}">${esc(String(v))}</td>`).join('')}</tr>`).join('')
+        : `<tr><td class="px-3 py-2 text-[var(--muted-foreground)]" colspan="${t.cols.length}">暂无结果行（可能受权限范围限制或指标为敏感草稿）</td></tr>`;
+      return `<div class="space-y-1.5"><div class="text-xs text-[var(--muted-foreground)]">${esc(t.note)}</div><div class="overflow-x-auto rounded-xl border border-[var(--card-border)]"><table class="w-full text-xs text-left"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr>${head}</tr></thead><tbody class="divide-y divide-[var(--card-border)]">${body}</tbody></table></div></div>`;
+    }
+
     function viewChat() {
       const chat = state.chats.find(c => c.id === state.activeChatId) || state.chats[0];
       const metric = state.metrics.find(m => m.code === chat.metricCode);
@@ -1025,7 +1047,7 @@
               </div>
 
               ${state.resultTab === 'chart' ? `<div class="rounded-xl border border-[var(--card-border)] p-4 bg-[var(--background)]">${chat.chart==='roi'?chartRoi():chartWinRate()}</div>`
-                : state.resultTab === 'table' ? `<div class="overflow-x-auto rounded-xl border border-[var(--card-border)]"><table class="w-full text-xs text-left"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="px-3 py-2 font-medium">统计月</th><th class="px-3 py-2 font-medium">商机赢单率 (%)</th><th class="px-3 py-2 font-medium">已关单总量</th></tr></thead><tbody class="divide-y divide-[var(--card-border)] tabular-nums"><tr><td class="px-3 py-2">2026-11</td><td class="px-3 py-2 text-[var(--error)] font-medium">28.4%</td><td class="px-3 py-2">142</td></tr><tr><td class="px-3 py-2">2026-10</td><td class="px-3 py-2">32.6%</td><td class="px-3 py-2">151</td></tr><tr><td class="px-3 py-2">2026-09</td><td class="px-3 py-2">34.0%</td><td class="px-3 py-2">148</td></tr></tbody></table></div>`
+                : state.resultTab === 'table' ? protoResultTableHtml(metric ? metric.code : 'opp_win_rate')
                 : state.resultTab === 'sql' && isAnalyst && metric ? `<div class="space-y-2"><div class="flex items-center justify-between text-xs"><div class="inline-flex rounded-md bg-[var(--content)] p-0.5">${[['tsql','T-SQL'],['mysql','MySQL'],['databricks','Databricks']].map(([k,l])=>`<button onclick="state.selectedDialect='${k}';renderMain()" class="px-2 py-0.5 rounded ${state.selectedDialect===k?'bg-[var(--card)] font-medium shadow-sm':'text-[var(--muted-foreground)]'}">${l}</button>`).join('')}</div><button onclick="copyText(state.metrics.find(x=>x.code==='${metric.code}').sqls[state.selectedDialect],'SQL 已复制')" class="inline-flex items-center gap-1 text-[var(--link)] hover:underline">${icons.copy}复制</button></div><pre class="mono text-xs leading-relaxed p-3 rounded-xl bg-[var(--content)] text-[var(--code-foreground)] overflow-x-auto">${esc(metric.sqls[state.selectedDialect])}</pre></div>`
                 : `<div class="rounded-xl border border-[var(--card-border)] bg-[var(--content)]/60 p-3.5 text-xs space-y-1"><div class="font-semibold">${esc(metric?metric.name:'')}（已对当前角色开放）</div><div class="text-[var(--muted-foreground)]">${esc(metric?metric.definition:'')} · 更新至 2026-12-29 T+1</div></div>`}
 
@@ -1448,6 +1470,38 @@
       if (!state.dsPreviewId) state.dsPreviewId = 'oracle';
       if (!state.dsQuerySql) state.dsQuerySql = 'SELECT TOP 10 opp_id, region_code, stage_code, amount_cny FROM crm_dw.dbo.dws_crm_opp_funnel_wide;';
       if (state.dsQueryRan === undefined) state.dsQueryRan = false;
+      if (!state.dsQueryMode) state.dsQueryMode = 'sql';
+      if (!state.dsQuestion) state.dsQuestion = '按渠道统计 2026 年 11 月有效线索数';
+      if (!state.dsGeneratedSql) state.dsGeneratedSql = '';
+      if (!state.dsNlResult) state.dsNlResult = null;
+      if (!state.dsNlMessage) state.dsNlMessage = '';
+      if (!state.dsWizTables) state.dsWizTables = ['crm_dw.dws_crm_lead_conversion_wide', 'crm_dw.dim_channel_cost'];
+    }
+
+    function protoBuildNlSql() {
+      const q = (state.dsQuestion || '').trim();
+      if (/毛利|impl_cost|net_rev/.test(q) && state.role !== 'analyst') {
+        return { blocked: true, message: '安全网关拦截：当前角色无权查询敏感成本字段（impl_cost / net_rev）' };
+      }
+      if (/渠道/.test(q) && /线索/.test(q)) {
+        return { sql: "SELECT [channel_name], COUNT(*) AS [valid_lead_cnt]\nFROM [crm_dw].[dbo].[dws_crm_lead_conversion_wide]\nWHERE [is_valid_lead] = 1 AND FORMAT([create_date], 'yyyy-MM') = '2026-11'\nGROUP BY [channel_name]\nORDER BY [valid_lead_cnt] DESC;", cols: ['channel_name', 'valid_lead_cnt'], rows: [['信息流投放', 342], ['搜索引擎 SEM', 196], ['官网自然流量', 112], ['行业峰会', 68], ['老客转介绍', 54]] };
+      }
+      return { sql: "SELECT [region_code], COUNT(*) AS [opp_cnt]\nFROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide]\nWHERE [is_test] = 0\nGROUP BY [region_code];", cols: ['region_code', 'opp_cnt'], rows: [['CN_EAST', 142], ['CN_SOUTH', 96], ['CN_NORTH', 78]] };
+    }
+
+    function protoRunNl2Sql() {
+      const r = protoBuildNlSql();
+      state.dsNlResult = r;
+      if (r.blocked) {
+        state.dsGeneratedSql = '';
+        state.dsNlMessage = r.message;
+        showToast(r.message);
+      } else {
+        state.dsGeneratedSql = r.sql;
+        state.dsNlMessage = 'NL2SQL 已依据表与字段备注生成 SQL，并通过只读校验 / 禁止 SELECT * / 表白名单校验后执行';
+        showToast('已生成并执行只读 SQL（返回 ' + r.rows.length + ' 行）');
+      }
+      renderMain();
     }
 
     function openDsWizard(step) {
@@ -1569,6 +1623,12 @@
               <div class="p-3 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1"><div class="text-[11px] font-semibold text-[var(--muted-foreground)]">DWS 主题宽表</div><div class="mono font-semibold">dws_crm_opp_funnel_wide</div><div class="text-[var(--muted-foreground)]">8 字段 · PK: opp_id · FK: lead_id</div></div>
               <div class="p-3 rounded-lg bg-[var(--primary)]/8 border border-[var(--primary)]/25 space-y-1"><div class="text-[11px] font-semibold text-[var(--primary)]">下游语义指标</div><div>商机赢单率（已授权）</div><div>平均赢单周期（待审批）</div></div>
             </div>
+            <div class="space-y-2">
+              <div class="text-xs font-semibold">勾选要分析的表（表越多，智能体找表越慢，也越容易选错）</div>
+              <div class="max-h-40 overflow-y-auto space-y-1.5">
+                ${[...new Set([...(state.dsWizTables||[]), 'crm_dw.dbo.dws_crm_opp_funnel_wide', 'crm_dw.dbo.dws_crm_customer_lifecycle_wide'])].map(tbl=>`<label class="flex items-center gap-2 p-2 rounded-lg border border-[var(--card-border)] mono"><input type="checkbox" checked onchange="showToast('已更新选表：${tbl}')" style="width:14px;height:14px;accent-color:var(--primary)"/><span>${esc(tbl)}</span></label>`).join('')}
+              </div>
+            </div>
             <div class="flex flex-wrap justify-between gap-2 pt-1">
               <button onclick="state.dsWizStep=2;renderMain()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">上一步</button>
               <div class="flex gap-2">
@@ -1613,18 +1673,34 @@
       }
 
       if (state.dsMode === 'query') {
+        const nl = state.dsNlResult;
         return `<div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="space-y-1"><h1 class="text-xl font-semibold">只读数据查询控制台</h1><p class="text-xs text-[var(--muted-foreground)]">选择已接入数据源执行只读 SQL；完整直连 MySQL / SQL Server 请在本地 Web 工作台（端口 8086）运行</p></div>
             ${subTabs}
           </div>
           <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-3 text-xs">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="font-semibold">只读查询 SQL（自动注入 TOP/LIMIT 1000 与超时保护）</div>
-              <button onclick="state.dsQueryRan=true;showToast('只读查询执行成功（返回 3 条示例记录，耗时 28ms）');renderMain()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">执行只读查询</button>
+            <div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--content)]/60 p-0.5 text-xs">
+              ${[['sql','手写 SQL（分析师调试）'],['nl','自然语言生成 SQL（NL2SQL）']].map(([k,l])=>`<button onclick="state.dsQueryMode='${k}';renderMain()" class="px-3 py-1 rounded-md ${state.dsQueryMode===k?'bg-[var(--card)] font-medium shadow-sm text-[var(--foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>`).join('')}
             </div>
-            <textarea oninput="state.dsQuerySql=this.value" rows="3" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 mono text-xs">${esc(state.dsQuerySql)}</textarea>
-            ${state.dsQueryRan ? `<div class="overflow-x-auto rounded-lg border border-[var(--card-border)]"><table class="w-full text-left text-xs tabular-nums"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="px-3 py-2 mono">opp_id</th><th class="px-3 py-2 mono">region_code</th><th class="px-3 py-2 mono">stage_code</th><th class="px-3 py-2 mono">amount_cny</th></tr></thead><tbody class="divide-y divide-[var(--card-border)]"><tr><td class="px-3 py-2 mono">OPP-202611-001</td><td class="px-3 py-2">EAST</td><td class="px-3 py-2">WON</td><td class="px-3 py-2">128,000</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-002</td><td class="px-3 py-2">SOUTH</td><td class="px-3 py-2">NEGOTIATION</td><td class="px-3 py-2">86,500</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-003</td><td class="px-3 py-2">NORTH</td><td class="px-3 py-2">PROPOSAL</td><td class="px-3 py-2">214,000</td></tr></tbody></table></div>` : `<div class="p-3 rounded-lg bg-[var(--content)]/60 text-[var(--muted-foreground)]">点击「执行只读查询」预览结果集；服务端真实直连支持 /api/connectors/test、/api/connectors/schema 与 /api/connectors/query。</div>`}
+            ${state.dsQueryMode === 'nl' ? `
+              <div class="space-y-2">
+                <label class="font-semibold">用自然语言描述你要查的数据</label>
+                <input value="${esc(state.dsQuestion)}" oninput="state.dsQuestion=this.value" placeholder="例如：按渠道统计 2026 年 11 月有效线索数" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2"/>
+                <div class="text-[var(--muted-foreground)]">模型生成的 SQL 需经过只读校验、禁止 SELECT *、表白名单校验；执行报错时可把错误原文回传模型修正重试。静态原型为离线演示，真实执行请在本地 Web 工作台运行。</div>
+                <button onclick="protoRunNl2Sql()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">生成并执行只读查询</button>
+              </div>
+              ${state.dsNlMessage ? `<div class="p-3 rounded-lg ${nl && nl.blocked ? 'bg-[var(--warning)]/12 text-[var(--warning)]' : 'bg-[var(--content)]/70'}">${esc(state.dsNlMessage)}</div>` : ''}
+              ${state.dsGeneratedSql ? `<div class="space-y-1"><div class="font-semibold">生成的 SQL（已通过安全校验）</div><pre class="mono text-xs leading-relaxed p-3 rounded-xl bg-[var(--content)] text-[var(--code-foreground)] overflow-x-auto">${esc(state.dsGeneratedSql)}</pre></div>` : ''}
+              ${nl && !nl.blocked ? `<div class="overflow-x-auto rounded-lg border border-[var(--card-border)]"><table class="w-full text-left text-xs tabular-nums"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr>${nl.cols.map(c=>`<th class="px-3 py-2 mono">${c}</th>`).join('')}</tr></thead><tbody class="divide-y divide-[var(--card-border)]">${nl.rows.map(r=>`<tr>${r.map(v=>`<td class="px-3 py-2">${esc(String(v))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
+            ` : `
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">只读查询 SQL（自动注入 TOP/LIMIT 1000 与超时保护）</div>
+                <button onclick="state.dsQueryRan=true;showToast('只读查询执行成功（返回 3 条示例记录，耗时 28ms）');renderMain()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">执行只读查询</button>
+              </div>
+              <textarea oninput="state.dsQuerySql=this.value" rows="3" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 mono text-xs">${esc(state.dsQuerySql)}</textarea>
+              ${state.dsQueryRan ? `<div class="overflow-x-auto rounded-lg border border-[var(--card-border)]"><table class="w-full text-left text-xs tabular-nums"><thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="px-3 py-2 mono">opp_id</th><th class="px-3 py-2 mono">region_code</th><th class="px-3 py-2 mono">stage_code</th><th class="px-3 py-2 mono">amount_cny</th></tr></thead><tbody class="divide-y divide-[var(--card-border)]"><tr><td class="px-3 py-2 mono">OPP-202611-001</td><td class="px-3 py-2">EAST</td><td class="px-3 py-2">WON</td><td class="px-3 py-2">128,000</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-002</td><td class="px-3 py-2">SOUTH</td><td class="px-3 py-2">NEGOTIATION</td><td class="px-3 py-2">86,500</td></tr><tr><td class="px-3 py-2 mono">OPP-202611-003</td><td class="px-3 py-2">NORTH</td><td class="px-3 py-2">PROPOSAL</td><td class="px-3 py-2">214,000</td></tr></tbody></table></div>` : `<div class="p-3 rounded-lg bg-[var(--content)]/60 text-[var(--muted-foreground)]">点击「执行只读查询」预览结果集；服务端真实直连支持 /api/connectors/test、/api/connectors/schema、/api/connectors/query 与 /api/sql/generate。</div>`}
+            `}
           </div>
         </div>`;
       }

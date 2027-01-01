@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAskData } from '@/context/AskDataContext';
 import {
   CONNECTOR_CATALOG,
+  tableMetasFromSchema,
   type ConnectorCatalogItem,
   type SchemaLineageSnapshot,
 } from '@/lib/connectorCatalog';
@@ -36,7 +37,7 @@ const DEFAULT_TABLES_BY_ENGINE: Record<string, string[]> = {
 
 export default function NewDataSourceWizardPage() {
   const router = useRouter();
-  const { addDataSource, openModal, showToast } = useAskData();
+  const { addDataSource, openModal, showToast, importTableMeta, registerConnection } = useAskData();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selected, setSelected] = useState<ConnectorCatalogItem>(
@@ -56,6 +57,8 @@ export default function NewDataSourceWizardPage() {
   const [syncingSchema, setSyncingSchema] = useState(false);
   const [schemaSnapshot, setSchemaSnapshot] = useState<SchemaLineageSnapshot | null>(null);
   const [step3Tab, setStep3Tab] = useState<'schema' | 'lineage'>('schema');
+  const [connectionId, setConnectionId] = useState<string | null>(null);
+  const [tablesFromServer, setTablesFromServer] = useState(false);
 
   const handleSelectType = (item: ConnectorCatalogItem) => {
     if (!item.supported) {
@@ -88,7 +91,8 @@ export default function NewDataSourceWizardPage() {
     setTesting(true);
     setTestMessage(null);
     try {
-      const res = await fetch('/api/connectors/test', {
+      // 1) 登记连接（密码只保存到服务端内存）并测试连通性
+      const regRes = await fetch('/api/connections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -102,20 +106,50 @@ export default function NewDataSourceWizardPage() {
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean),
+          test: true,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; message?: string; tables?: string[] };
-      setTestMessage(json.message || (json.ok ? '连接成功' : '连接失败'));
-      if (json.ok && Array.isArray(json.tables) && json.tables.length > 0) {
-        setDiscoveredTables(json.tables);
-        setCheckedTables(json.tables.slice(0, 3));
+      const regJson = (await regRes.json()) as {
+        ok?: boolean;
+        error?: string;
+        connection?: { id: string };
+      };
+      if (!regRes.ok || !regJson.ok || !regJson.connection) {
+        setTestMessage(regJson.error || '连接失败，请检查主机、端口与账号密码');
+        return;
+      }
+      setConnectionId(regJson.connection.id);
+
+      // 2) 获取真实表/视图清单，供用户勾选要分析的表
+      const tblRes = await fetch('/api/connectors/tables', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId: regJson.connection.id }),
+      });
+      const tblJson = (await tblRes.json()) as {
+        ok?: boolean;
+        tables?: Array<{ fullName: string; name: string }>;
+        message?: string;
+      };
+      if (tblJson.ok && Array.isArray(tblJson.tables) && tblJson.tables.length > 0) {
+        const names = tblJson.tables.map((t) => t.fullName);
+        setDiscoveredTables(names);
+        setCheckedTables(names.slice(0, 10));
+        setTablesFromServer(true);
+        setTestMessage(
+          `${tblJson.message || '连接成功'}，请在下一步勾选需要分析的表（表越多，智能体找表越慢）`
+        );
       } else {
+        // 元数据不可读时退回示例表名，仍允许继续走同步流程
         const defaults = DEFAULT_TABLES_BY_ENGINE[selected.engine] || [];
         setDiscoveredTables(defaults);
         setCheckedTables(defaults);
+        setTestMessage(
+          (tblJson.message || '连接成功但未发现可读表') + '，已使用示例表名占位，可稍后重新选表'
+        );
       }
     } catch {
-      setTestMessage('无法请求服务端连接测试接口');
+      setTestMessage('无法请求服务端连接接口，请稍后重试');
     } finally {
       setTesting(false);
     }
@@ -134,14 +168,18 @@ export default function NewDataSourceWizardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           engine: engineKey,
-          host,
-          port: Number(port),
-          user,
-          password,
-          databases: databases
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
+          ...(connectionId
+            ? { connectionId }
+            : {
+                host,
+                port: Number(port),
+                user,
+                password,
+                databases: databases
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              }),
           tables: picked,
         }),
       });
@@ -171,12 +209,16 @@ export default function NewDataSourceWizardPage() {
     const dialect: SqlDialect =
       selected.engine === 'mssql' ? 'tsql' : selected.engine === 'databricks' ? 'databricks' : 'mysql';
     const finalName = name.trim() || `${selected.name} (${host.trim() || 'CRM'})`;
-    addDataSource({
+    const dsId = addDataSource({
       name: finalName,
       type: dialect,
       tables: checkedTables.length,
       desc: `主机 ${host.trim() || '内网副本'}:${port} · 数据库 ${databases.trim() || '全部可见库'} · 已同步 ${schemaSnapshot?.nodes.length || 0} 个血缘节点`,
     });
+    if (connectionId) registerConnection(connectionId, dsId);
+    if (schemaSnapshot && schemaSnapshot.tables.length > 0) {
+      importTableMeta(tableMetasFromSchema(schemaSnapshot.tables, dsId));
+    }
     if (goQuery) {
       router.push('/settings/connections');
     } else {
@@ -384,7 +426,34 @@ export default function NewDataSourceWizardPage() {
             </button>
           </div>
 
-          <div className="stack-sm">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {tablesFromServer
+                ? `已从数据库读取 ${discoveredTables.length} 张表/视图，已勾选 ${checkedTables.length} 张`
+                : `使用示例表名占位（${discoveredTables.length} 张），请先完成「测试连接」获取真实表清单`}
+            </span>
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setCheckedTables(discoveredTables)}
+              >
+                全选
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setCheckedTables([])}>
+                清空
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setStep(2)}
+              >
+                重新选表
+              </button>
+            </div>
+          </div>
+
+          <div className="stack-sm" style={{ maxHeight: 260, overflowY: 'auto' }}>
             {discoveredTables.map((tbl) => {
               const checked = checkedTables.includes(tbl);
               return (

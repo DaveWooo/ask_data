@@ -6,6 +6,12 @@ export interface ValidationResult {
   reason?: string;
 }
 
+/** 一行聚合结果（列名 → 值），用于在对话结果中直接回显真实执行数据 */
+export interface ResultTable {
+  columns: string[];
+  rows: Array<Array<string | number | null>>;
+}
+
 export interface RlsOptions {
   role?: Role;
   rlsField?: string;
@@ -73,6 +79,28 @@ const SENSITIVE_DTO_KEYS = new Set([
   'columnLineage',
 ]);
 
+/**
+ * 已知的表引用（schema）校验器。传入时，SQL 中 FROM/JOIN 引用的每张非 CTE 表必须存在于其中，
+ * 表名必须写完整（schema.table 或 db.schema.table），与 AskTable「拦截不存在的表」一致。
+ */
+export type KnownTableMatcher = (table: string) => boolean;
+
+const SELECT_STAR_RE = /\bSELECT\s+(?:DISTINCT\s+)?(?:\w+\.)?\*/i;
+
+/** 拒绝 `SELECT *` / `SELECT t.*`（AskTable 文档要求只读且禁止 SELECT *） */
+export function validateNoSelectStar(sql: string): ValidationResult {
+  const cleaned = stripSqlComments(sql || '');
+  // 仅检查最外层 SELECT（括号内子查询中的 * 已由读取列宽表约束）
+  if (SELECT_STAR_RE.test(cleaned)) {
+    return {
+      ok: false,
+      code: 'SELECT_STAR_BLOCKED',
+      reason: '安全网关拦截：禁止 SELECT *，请显式列出需要查询的字段',
+    };
+  }
+  return { ok: true };
+}
+
 export function stripSqlComments(sql: string): string {
   return sql
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
@@ -134,21 +162,66 @@ function extractCteNames(cleanedSql: string): Set<string> {
   return cteNames;
 }
 
-export function validateTableAndColumnPolicy(sql: string, role: Role = 'analyst'): ValidationResult {
-  if (role === 'analyst') return { ok: true };
+interface TableRef {
+  parts: string[];
+  raw: string;
+}
 
-  const cleaned = stripSqlComments(sql || '');
-  const cteNames = extractCteNames(cleaned);
-
-  // Validate FROM / JOIN tables against DWS allowlist
+/**
+ * 提取 SQL 中所有 FROM / JOIN 之后引用的表名（含任意层级子查询），跳过 CTE 名称。
+ * 修复旧实现对 `FROM (subquery)` 直接 continue 造成的白名单绕过。
+ */
+function extractTableRefs(cleanedSql: string, cteNames: Set<string>): TableRef[] {
+  const refs: TableRef[] = [];
   const tableRefRe = /\b(?:FROM|JOIN)\s+([`[\]\w.]+)/gi;
   let m: RegExpExecArray | null;
-  while ((m = tableRefRe.exec(cleaned)) !== null) {
+  while ((m = tableRefRe.exec(cleanedSql)) !== null) {
     const token = m[1];
-    if (token.startsWith('(')) continue;
-    const parts = token.split('.').map((p) => p.replace(/[`[\]]/g, '').toLowerCase());
-    const tableName = parts[parts.length - 1];
-    if (!tableName || cteNames.has(tableName)) continue;
+    const parts = token
+      .split('.')
+      .map((p) => p.replace(/[`[\]]/g, '').toLowerCase())
+      .filter(Boolean);
+    const name = parts[parts.length - 1];
+    if (!name || cteNames.has(name)) continue;
+    refs.push({ parts, raw: token });
+  }
+  return refs;
+}
+
+export function validateTableAndColumnPolicy(
+  sql: string,
+  role: Role = 'analyst',
+  opts: { knownTable?: KnownTableMatcher; requireSchemaQualified?: boolean } = {}
+): ValidationResult {
+  const cleaned = stripSqlComments(sql || '');
+  const cteNames = extractCteNames(cleaned);
+  const refs = extractTableRefs(cleaned, cteNames);
+
+  // 1. 所有角色：引用的表必须真实存在（当调用方提供 schema 时）
+  if (opts.knownTable) {
+    for (const ref of refs) {
+      if (opts.requireSchemaQualified && ref.parts.length < 2) {
+        return {
+          ok: false,
+          code: 'TABLE_NOT_QUALIFIED',
+          reason: `安全网关拦截：表「${ref.raw}」必须以 schema.table 完整书写，不依赖数据库默认路径`,
+        };
+      }
+      if (!opts.knownTable(ref.parts.join('.'))) {
+        return {
+          ok: false,
+          code: 'TABLE_NOT_FOUND',
+          reason: `安全网关拦截：表「${ref.raw}」不在当前数据源的元数据中，已拒绝执行`,
+        };
+      }
+    }
+  }
+
+  if (role === 'analyst') return { ok: true };
+
+  // 2. 非分析师：校验 FROM / JOIN 表名是否在 DWS 宽表白名单内（含子查询内的表）
+  for (const ref of refs) {
+    const tableName = ref.parts[ref.parts.length - 1];
     if (!tableName.startsWith('dws_crm_')) {
       return {
         ok: false,
@@ -158,7 +231,7 @@ export function validateTableAndColumnPolicy(sql: string, role: Role = 'analyst'
     }
   }
 
-  // Validate denied columns for role
+  // 3. 非分析师：校验敏感列
   const deniedCols = DENIED_COLS_BY_ROLE[role] || [];
   for (const col of deniedCols) {
     const colRe = new RegExp(`(?<![\\w])${col}(?![\\w])`, 'i');

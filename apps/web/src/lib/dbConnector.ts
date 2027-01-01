@@ -1,8 +1,10 @@
 import type { Role, SqlDialect } from '@/types/askdata';
 import {
   buildFallbackSchemaLineage,
+  profileSampleColumns,
   type LineageEdge,
   type LineageNode,
+  type ColumnProfileStat,
   type SchemaLineageSnapshot,
   type TableColumnSchema,
   type TableSchemaInfo,
@@ -650,4 +652,346 @@ export async function syncSchemaAndLineage(
       message: `SQL Server 实时连接不可达，已生成表结构与血缘预览快照（${fb.tables.length} 张表，${fb.edges.length} 条依赖边）`,
     };
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * 元数据发现（表/视图 + 字段 + 注释 + 主外键）与数据画像
+ * 对齐 AskTable「连接数据源 → 选择数据表 → 等待解析完成」：
+ * 1. listDatabaseTables 列出可读的表/视图，供用户勾选要分析的表
+ * 2. 勾选后调用 syncSchemaAndLineage 拉取字段结构、注释与主外键
+ * 3. profileTableColumns 采样少量数据（LIMIT ≤ 100 行）统计空值率/去重值/样例值
+ * ------------------------------------------------------------------ */
+
+export interface DatabaseTableItem {
+  schema: string;
+  name: string;
+  fullName: string;
+  type: 'BASE TABLE' | 'VIEW';
+  rowEstimate?: number;
+  comment?: string;
+}
+
+export interface TableListResult {
+  ok: boolean;
+  engine: ConnectorEngine;
+  mode: 'live' | 'error';
+  tables: DatabaseTableItem[];
+  latencyMs: number;
+  message: string;
+  code?: string;
+  error?: string;
+}
+
+export interface TableProfileResult {
+  ok: boolean;
+  table: string;
+  sampledRows: number;
+  columns: ColumnProfileStat[];
+  latencyMs: number;
+  message: string;
+  code?: string;
+  error?: string;
+}
+
+/** 仅允许合法的标识符（schema / table / column），防止画像 SQL 注入 */
+export function isSafeIdentifier(name: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_$]*$/.test(name);
+}
+
+function quoteIdentifier(name: string, engine: ConnectorEngine): string {
+  const clean = name.replace(/^[`[]|[`\]]$/g, '');
+  return engine === 'mssql' ? `[${clean}]` : `\`${clean}\``;
+}
+
+function toInt(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export async function listDatabaseTables(cfg: DbConnectorConfig): Promise<TableListResult> {
+  const check = validateConnectorConfig(cfg);
+  if (!check.ok) {
+    return {
+      ok: false,
+      engine: cfg.engine,
+      mode: 'error',
+      tables: [],
+      latencyMs: 0,
+      code: check.code,
+      message: check.error || '连接参数校验失败',
+    };
+  }
+  const start = Date.now();
+  const dbName = cfg.databases?.[0];
+
+  if (cfg.engine === 'mysql') {
+    try {
+      const mysql = await import('mysql2/promise');
+      const conn = await mysql.createConnection({
+        host: cfg.host.trim(),
+        port: Number(cfg.port),
+        user: cfg.user.trim(),
+        password: cfg.password || '',
+        database: dbName || undefined,
+        connectTimeout: 5000,
+      });
+      try {
+        const [rows] = await conn.query(
+          "SELECT TABLE_SCHEMA AS sch, TABLE_NAME AS tbl, TABLE_TYPE AS ttype, TABLE_COMMENT AS cmt, TABLE_ROWS AS rcnt FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('mysql','information_schema','performance_schema','sys') ORDER BY TABLE_SCHEMA, TABLE_NAME LIMIT 500"
+        );
+        const tables = (Array.isArray(rows) ? rows : []).map((r) => {
+          const rec = r as Record<string, unknown>;
+          const schema = String(rec.sch || '');
+          const name = String(rec.tbl || '');
+          return {
+            schema,
+            name,
+            fullName: schema ? `${schema}.${name}` : name,
+            type: String(rec.ttype || '').toUpperCase().includes('VIEW') ? ('VIEW' as const) : ('BASE TABLE' as const),
+            rowEstimate: rec.rcnt == null ? undefined : toInt(rec.rcnt),
+            comment: String(rec.cmt || '') || undefined,
+          };
+        });
+        return {
+          ok: true,
+          engine: 'mysql',
+          mode: 'live',
+          tables,
+          latencyMs: Date.now() - start,
+          message: `MySQL 表清单获取成功（共 ${tables.length} 张表/视图）`,
+        };
+      } finally {
+        await conn.end().catch(() => {});
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '连接失败';
+      return {
+        ok: false,
+        engine: 'mysql',
+        mode: 'error',
+        tables: [],
+        latencyMs: Date.now() - start,
+        code: 'CONNECT_FAILED',
+        message: `MySQL 连接失败：${msg.replace(cfg.password || '\u0000', '***')}`,
+      };
+    }
+  }
+
+  try {
+    const mssql = await import('mssql');
+    const pool = new mssql.ConnectionPool({
+      server: cfg.host.trim(),
+      port: Number(cfg.port),
+      user: cfg.user.trim(),
+      password: cfg.password || '',
+      database: dbName || 'master',
+      options: {
+        encrypt: Boolean(cfg.encrypt),
+        trustServerCertificate: cfg.trustServerCertificate ?? true,
+        readOnlyIntent: true,
+      },
+      connectionTimeout: 5000,
+      requestTimeout: 8000,
+    });
+    await pool.connect();
+    try {
+      const res = await pool.request().query(
+        "SELECT TOP 500 s.name AS sch, t.name AS tbl, CASE WHEN t.type = 'V' THEN 'VIEW' ELSE 'BASE TABLE' END AS ttype, p.value AS cmt, SUM(pa.rows) AS rcnt FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id JOIN sys.partitions pa ON pa.object_id = t.object_id AND pa.index_id IN (0, 1) LEFT JOIN sys.extended_properties p ON p.major_id = t.object_id AND p.minor_id = 0 AND p.name = 'MS_Description' WHERE t.is_ms_shipped = 0 GROUP BY s.name, t.name, t.type, p.value ORDER BY s.name, t.name"
+      );
+      const tables = ((res.recordset || []) as Array<Record<string, unknown>>).map((r) => {
+        const schema = String(r.sch || 'dbo');
+        const name = String(r.tbl || '');
+        return {
+          schema,
+          name,
+          fullName: `${schema}.${name}`,
+          type: String(r.ttype || 'BASE TABLE') === 'VIEW' ? ('VIEW' as const) : ('BASE TABLE' as const),
+          rowEstimate: r.rcnt == null ? undefined : toInt(r.rcnt),
+          comment: String(r.cmt || '') || undefined,
+        };
+      });
+      return {
+        ok: true,
+        engine: 'mssql',
+        mode: 'live',
+        tables,
+        latencyMs: Date.now() - start,
+        message: `SQL Server 表清单获取成功（共 ${tables.length} 张表/视图）`,
+      };
+    } finally {
+      await pool.close().catch(() => {});
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '连接失败';
+    return {
+      ok: false,
+      engine: 'mssql',
+      mode: 'error',
+      tables: [],
+      latencyMs: Date.now() - start,
+      code: 'CONNECT_FAILED',
+      message: `SQL Server 连接失败：${msg.replace(cfg.password || '\u0000', '***')}`,
+    };
+  }
+}
+
+/**
+ * 构建表字段画像查询 SQL（只读，最多采样 100 行）。
+ * 返回结果按列名映射，TSQL/MySQL 均使用统一格式。
+ */
+export function buildProfileQuery(
+  engine: ConnectorEngine,
+  table: { schema?: string; name: string },
+  maxRows = 100
+): { ok: true; sql: string; columns: string[] } | { ok: false; error: string } {
+  const schema = table.schema || (engine === 'mssql' ? 'dbo' : '');
+  if (!isSafeIdentifier(table.name) || (schema && !isSafeIdentifier(schema))) {
+    return { ok: false, error: '表名或 schema 不是合法标识符，已拒绝采样' };
+  }
+  const limit = Math.max(1, Math.min(100, Math.floor(maxRows)));
+  const full =
+    engine === 'mssql'
+      ? `${quoteIdentifier(schema || 'dbo', 'mssql')}.${quoteIdentifier(table.name, 'mssql')}`
+      : schema
+      ? `${quoteIdentifier(schema, 'mysql')}.${quoteIdentifier(table.name, 'mysql')}`
+      : quoteIdentifier(table.name, 'mysql');
+  const sql =
+    engine === 'mssql'
+      ? `SELECT TOP ${limit} * FROM ${full};`
+      : `SELECT * FROM ${full} LIMIT ${limit};`;
+  return { ok: true, sql, columns: [] };
+}
+
+/**
+ * 采样表数据并计算列画像。画像只返回统计与样例值（脱敏后的），不回传原始明细行。
+ */
+export async function profileTableColumns(
+  cfg: DbConnectorConfig,
+  table: { schema?: string; name: string },
+  opts: { maxRows?: number; rls?: { rlsField?: string; rlsOp?: string; rlsValue?: string } } = {}
+): Promise<TableProfileResult> {
+  const check = validateConnectorConfig(cfg);
+  const tableName = table.schema ? `${table.schema}.${table.name}` : table.name;
+  if (!check.ok) {
+    return {
+      ok: false,
+      table: tableName,
+      sampledRows: 0,
+      columns: [],
+      latencyMs: 0,
+      code: check.code,
+      message: check.error || '连接参数校验失败',
+    };
+  }
+  const built = buildProfileQuery(cfg.engine, table, opts.maxRows ?? 100);
+  if (!built.ok) {
+    return {
+      ok: false,
+      table: tableName,
+      sampledRows: 0,
+      columns: [],
+      latencyMs: 0,
+      code: 'INVALID_TABLE',
+      message: built.error,
+    };
+  }
+
+  const start = Date.now();
+  let columns: string[] = [];
+  let rawRows: Array<Record<string, unknown>> = [];
+  try {
+    if (cfg.engine === 'mysql') {
+      const mysql = await import('mysql2/promise');
+      const conn = await mysql.createConnection({
+        host: cfg.host.trim(),
+        port: Number(cfg.port),
+        user: cfg.user.trim(),
+        password: cfg.password || '',
+        database: cfg.databases?.[0] || undefined,
+        connectTimeout: 5000,
+      });
+      try {
+        let safeSql = built.sql;
+        if (opts.rls?.rlsField && opts.rls.rlsValue) {
+          const rlsRes = injectRowLevelSecurity(safeSql, {
+            role: 'analyst',
+            rlsField: opts.rls.rlsField,
+            rlsOp: opts.rls.rlsOp || '=',
+            rlsValue: opts.rls.rlsValue,
+            dialect: 'mysql',
+          });
+          if (rlsRes.ok) safeSql = rlsRes.sql;
+        }
+        const [rows] = await conn.query(safeSql);
+        rawRows = (Array.isArray(rows) ? rows : []) as Array<Record<string, unknown>>;
+      } finally {
+        await conn.end().catch(() => {});
+      }
+    } else {
+      const mssql = await import('mssql');
+      const pool = new mssql.ConnectionPool({
+        server: cfg.host.trim(),
+        port: Number(cfg.port),
+        user: cfg.user.trim(),
+        password: cfg.password || '',
+        database: cfg.databases?.[0] || 'master',
+        options: {
+          encrypt: Boolean(cfg.encrypt),
+          trustServerCertificate: cfg.trustServerCertificate ?? true,
+          readOnlyIntent: true,
+        },
+        connectionTimeout: 5000,
+        requestTimeout: 8000,
+      });
+      await pool.connect();
+      try {
+        let safeSql = built.sql;
+        if (opts.rls?.rlsField && opts.rls.rlsValue) {
+          const rlsRes = injectRowLevelSecurity(safeSql, {
+            role: 'analyst',
+            rlsField: opts.rls.rlsField,
+            rlsOp: opts.rls.rlsOp || '=',
+            rlsValue: opts.rls.rlsValue,
+            dialect: 'tsql',
+          });
+          if (rlsRes.ok) safeSql = rlsRes.sql;
+        }
+        const res = await pool.request().query(safeSql);
+        rawRows = (res.recordset || []) as Array<Record<string, unknown>>;
+      } finally {
+        await pool.close().catch(() => {});
+      }
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '画像采样失败';
+    return {
+      ok: false,
+      table: tableName,
+      sampledRows: 0,
+      columns: [],
+      latencyMs: Date.now() - start,
+      code: 'PROFILE_FAILED',
+      message: `数据画像采样失败：${msg.replace(cfg.password || '\u0000', '***')}`,
+    };
+  }
+
+  columns = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
+  const matrix = rawRows.map((row) =>
+    columns.map((c) => {
+      const v = row[c];
+      if (v == null) return '';
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      return String(v);
+    })
+  );
+  const profile = profileSampleColumns(columns, matrix);
+
+  return {
+    ok: true,
+    table: tableName,
+    sampledRows: rawRows.length,
+    columns: profile,
+    latencyMs: Date.now() - start,
+    message: `数据画像完成：采样 ${rawRows.length} 行，统计 ${columns.length} 个字段`,
+  };
 }

@@ -55,6 +55,19 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.10.0 — 对齐 AskTable 核心链路：服务端连接登记、元数据同步与画像、NL2SQL、限流重试、真实结果集
+- **服务端连接登记（`connectionStore.ts` + `/api/connections`）**：连接密码只保存在服务端进程内存中，前端只拿 `connectionId`；`/api/connectors/test`、`/api/connectors/tables`、`/api/connectors/schema`、`/api/connectors/query`、`/api/datasources/profile`、`/api/sql/generate` 均支持 `connectionId`，避免密码落入浏览器存储。
+- **表清单与字段注释同步（`connectorCatalog.ts` / `dbConnector.ts` + `/api/connectors/tables`）**：MySQL 读取 `information_schema.TABLES/COLUMNS/KEY_COLUMN_USAGE`，SQL Server 读取 `sys.tables` + `sys.extended_properties(MS_Description)` + 主外键，返回表/视图、行数估算、表注释、字段注释与主外键类型。
+- **数据画像采样（`profileSampleColumns` / `profileTableColumns` + `/api/datasources/profile`）**：只读采样 ≤100 行，统计空值率、去重值数、最小值/最大值与前 5 个样例值；表名做合法标识符校验，防止采样 SQL 注入。
+- **新数据源向导打通真实元数据**：三步向导在第 2 步登记连接并读取真实表清单（可全选/清空/重新选表），第 3 步同步表结构、字段注释与血缘，并把字段语义元数据写入 `tableMeta`；数据源详情页新增连接登记卡片、实时表清单、数据画像表与「导入全部表字段到语义元数据」。
+- **NL2SQL 生成与安全校验（`nl2sql.ts` + `/api/sql/generate`）**：用表与字段备注构造提示词调用大模型，生成结果必须通过只读校验、**禁止 `SELECT *`**、表白名单与「表必须存在于元数据」校验；执行报错时把数据库错误原文回传模型修正重试；未配置模型时自动退化为本地确定性生成器。
+- **模型限流自动重试（`llmClient.ts`）**：429/503/529 与 5xx 按指数退避自动重试（默认 3 次，`LLM_MAX_RETRIES` 可调），优先遵循 `Retry-After`，带整体 deadline；`/api/ask` 改为共用该客户端，调用失败时静默回退本地确定性引擎并在执行链路里标注重试次数。
+- **对话结果返回真实聚合结果集**：`/api/ask` 返回 `data.columns / data.rows / rowCount / resultNote`，统一经 PII 脱敏后返回；对话页「数据表」页签渲染真实结果并支持 CSV 导出、复制表格、保存到 Tables；**指标开放权限改由服务端判定**，不再信任客户端传入的 `metricOpen`。
+- **安全网关加固**：修复 `FROM (子查询)` 可绕过表白名单的问题（递归提取所有 FROM/JOIN 引用）；新增 `validateNoSelectStar`、已知表白名单校验（`TABLE_NOT_FOUND`）与「表名必须 `schema.table` 完整书写」校验（`TABLE_NOT_QUALIFIED`）供 NL2SQL 使用。
+- **静态原型（`docs/prototype/index.html`）**：新增 NL2SQL 演示视图（生成 SQL、敏感列拦截、结果表）、按指标区分的对话结果表，以及第 3 步选表勾选界面。
+- **单元测试**：新增 `src/__tests__/v10AskTableParity.test.ts`（23 条用例），覆盖元数据映射、数据画像、连接登记与脱敏、NL2SQL 校验与回退、429 重试、`/api/ask` 结果集与服务端权限判定（共 11 个测试文件、79 条用例）。
+
+
 ### v0.9.0 — 数据库接入向导、表结构与血缘关系同步、查询闭环
 - **完整数据库接入目录**（[connectorCatalog.ts](apps/web/src/lib/connectorCatalog.ts)）：对齐参考截图扩展至 26 种数据源（`Excel / CSV`、`工作簿`、`MySQL`、`SQL Server`、`PostgreSQL`、`PolarDB MySQL/PG`、`OceanBase`、`达梦`、`虚谷`、`TiDB`、`Oracle`、`GaussDB`、`TDSQL MySQL/PG`、`金仓 KingbaseES`、`GBase 8c`、`崖山 YashanDB`、`DAP`、`瀚高 HighGo`、`海量 Vastbase`、`羲和 Halo`、`Databricks SQL`、`ClickHouse`、`Doris`、`StarRocks`），补充连接说明与 `可用 / Pro / One` 分层标识。
 - **表结构与血缘关系同步 API**（[dbConnector.ts](apps/web/src/lib/dbConnector.ts)、[/api/connectors/schema](apps/web/src/app/api/connectors/schema/route.ts)）：新增 `syncSchemaAndLineage()`，在 MySQL（`information_schema.COLUMNS` / `KEY_COLUMN_USAGE`）与 SQL Server（`INFORMATION_SCHEMA.COLUMNS` / `sys.foreign_keys`）下实时只读采集表字段、主外键与依赖血缘；离线或 Databricks 场景提供确定性预览快照 `buildFallbackSchemaLineage()`。

@@ -1,4 +1,4 @@
-import type { SqlDialect } from '@/types/askdata';
+import type { FieldMeta, SqlDialect, TableMeta } from '@/types/askdata';
 
 export type ConnectorEngine = 'mysql' | 'mssql';
 
@@ -41,7 +41,85 @@ export interface TableSchemaInfo {
   table: string;
   tableType: 'BASE TABLE' | 'VIEW';
   rowEstimate?: number;
+  /** 表备注（数据库原生注释或人工填写） */
+  comment?: string;
   columns: TableColumnSchema[];
+}
+
+/** 列的数据画像（采样统计），用于 NL2SQL 提示与语义层 AI 匹配 */
+export interface ColumnProfileStat {
+  column: string;
+  totalRows: number;
+  nullRatio: number;
+  distinctCount: number | null;
+  min?: number | string;
+  max?: number | string;
+  samples: string[];
+}
+
+export const MAX_REMARK_LENGTH = 255;
+
+export function parseSampleCsv(csvText: string): string[][] {
+  const cleaned = (csvText || '').replace(/^\uFEFF/, '').trim();
+  if (!cleaned) return [];
+  const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  return lines.map((line) => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  });
+}
+
+/**
+ * 基于采样行计算列的画像：总行数、空值率、去重值数、最小/最大值与前 5 个样例值。
+ * 不依赖数据库执行，便于单元测试与离线数据源复用。
+ */
+export function profileSampleColumns(headers: string[], rows: string[][]): ColumnProfileStat[] {
+  const total = rows.length;
+  return headers.map((col, idx) => {
+    const values = rows.map((r) => (r[idx] ?? '').trim());
+    const nonEmpty = values.filter((v) => v !== '' && v.toLowerCase() !== 'null');
+    const distinct = new Set(nonEmpty);
+    const numeric = nonEmpty
+      .map((v) => Number(v.replace(/[¥,，\s]/g, '')))
+      .filter((n) => Number.isFinite(n));
+    const isNumeric = numeric.length > 0 && numeric.length >= nonEmpty.length * 0.8;
+    const samples = Array.from(distinct).slice(0, 5);
+    const stat: ColumnProfileStat = {
+      column: col,
+      totalRows: total,
+      nullRatio: total > 0 ? Math.round(((total - nonEmpty.length) / total) * 1000) / 1000 : 0,
+      distinctCount: distinct.size,
+      samples,
+    };
+    if (isNumeric && numeric.length > 0) {
+      stat.min = Math.min(...numeric);
+      stat.max = Math.max(...numeric);
+    } else if (nonEmpty.length > 0) {
+      const sorted = [...nonEmpty].sort();
+      stat.min = sorted[0];
+      stat.max = sorted[sorted.length - 1];
+    }
+    return stat;
+  });
 }
 
 export interface SchemaLineageSnapshot {
@@ -516,4 +594,100 @@ export function buildFallbackSchemaLineage(
     edges,
     message: `已生成表结构与血缘快照（${tableSchemas.length} 张表，${nodes.length} 个血缘节点，${edges.length} 条依赖边）`,
   };
+}
+
+/* ------------------------------------------------------------------ *
+ * 元数据 → 语义层映射：把从数据库同步到的表结构写入 state.tableMeta，
+ * 为每个字段生成可编辑的语义类型、AI 索引默认值、脱敏默认值与隐藏标记。
+ * 对齐 AskTable「表与字段备注」的优先级：人工 > 数据库原生注释 > AI 生成。
+ * ------------------------------------------------------------------ */
+
+export type SemanticColumnType =
+  | '主键'
+  | '外键'
+  | '实体'
+  | '数值'
+  | '货币'
+  | '地理'
+  | '枚举文本'
+  | '文本'
+  | '时间'
+  | '布尔';
+
+export function inferSemanticType(
+  name: string,
+  dataType: string,
+  comment?: string
+): SemanticColumnType {
+  const n = name.toLowerCase();
+  const t = (dataType || '').toUpperCase();
+  if (n === 'id' || n.endsWith('_id')) return '主键';
+  if (/_id$|_by$/.test(n) && !n.endsWith('user_id') && comment && /外键|关联/i.test(comment)) return '外键';
+  if (/date|time|_at$|_dt$|created|updated/.test(n) || /DATE|TIME/.test(t)) return '时间';
+  if (/phone|mobile|email|name|title|remark|desc|comment|url/.test(n) || /CHAR|TEXT/.test(t)) return '文本';
+  if (/amount|price|cost|fee|revenue|acv|value|margin/.test(n)) return '货币';
+  if (/region|province|city|district|country|area|zip|postal/.test(n)) return '地理';
+  if (/code|type|status|stage|level|grade|channel|source/.test(n)) return '枚举文本';
+  if (/is_|has_|flag$|bool/.test(n) || /BIT|BOOL/.test(t)) return '布尔';
+  if (/cnt|count|num|qty|total|rate|ratio|score|days/.test(n) || /INT|DECIMAL|NUMERIC|FLOAT|DOUBLE/.test(t)) {
+    return '数值';
+  }
+  return '文本';
+}
+
+export function inferMaskType(name: string): FieldMeta['mask'] {
+  const n = name.toLowerCase();
+  if (/phone|mobile|手机|电话/.test(n)) return '手机号';
+  if (/email|邮箱/.test(n)) return '邮箱';
+  if (/contact_name|联系人|姓名/.test(n)) return '人名';
+  if (/id_card|identity|身份证/.test(n)) return '身份证号';
+  return '未启用';
+}
+
+/**
+ * 判断字段是否默认隐藏：技术性字段（etl_/batch_/create_time 等）默认隐藏，
+ * 与 AskTable「字段隐藏」的默认策略一致。
+ */
+export function inferFieldHidden(name: string): boolean {
+  return /^(etl_|batch_|batch_id|sync_|dw_|src_)/i.test(name);
+}
+
+export function tableMetaFromSchema(
+  table: TableSchemaInfo,
+  dsId: string
+): TableMeta {
+  const fields: FieldMeta[] = table.columns.map((col) => {
+    const semType = col.key === 'PK' ? '主键' : col.key === 'FK' ? '外键' : inferSemanticType(col.name, col.dataType, col.comment);
+    const mask = inferMaskType(col.name);
+    const comment = (col.comment || '').trim();
+    return {
+      name: col.name,
+      type: col.dataType,
+      semType,
+      remark: comment || `字段 ${col.name}，暂无业务备注`,
+      src: comment ? '库注释' : 'AI',
+      aiIndex: /code|name|region|channel|stage|status|type/i.test(col.name),
+      indexedCnt: 0,
+      mask,
+      hidden: inferFieldHidden(col.name),
+    };
+  });
+  return {
+    dsId,
+    remark: table.comment || table.table,
+    remarkSrc: table.comment ? '库注释' : 'AI',
+    fields,
+  };
+}
+
+export function tableMetasFromSchema(
+  tables: TableSchemaInfo[],
+  dsId: string
+): Record<string, TableMeta> {
+  const out: Record<string, TableMeta> = {};
+  for (const t of tables) {
+    const shortName = t.table.split('.').pop() || t.table;
+    out[shortName] = tableMetaFromSchema(t, dsId);
+  }
+  return out;
 }

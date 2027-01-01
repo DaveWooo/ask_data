@@ -663,6 +663,7 @@ export const INITIAL_STATE: AskDataState = {
     { id: 'u_3', name: '李晨', dept: '华东直销二部', projRole: '项目成员 (MEMBER)', dataRole: '执行层', vars: 'user_id = u_1028', missing: false },
     { id: 'u_4', name: '周航', dept: '华南销售大区', projRole: '项目成员 (MEMBER)', dataRole: '管理层', vars: 'region 未填写', missing: true },
   ],
+  connections: {},
   modelGroups: [
     {
       id: 'mg_ds',

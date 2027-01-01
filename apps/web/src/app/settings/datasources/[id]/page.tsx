@@ -7,6 +7,8 @@ import { Switch } from '@/components/Switch';
 import { LineageGraph } from '@/components/LineageGraph';
 import {
   buildFallbackSchemaLineage,
+  tableMetasFromSchema,
+  type ColumnProfileStat,
   type SchemaLineageSnapshot,
 } from '@/lib/connectorCatalog';
 import type { FieldMeta } from '@/types/askdata';
@@ -28,6 +30,8 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
     toggleFieldHidden,
     optimizeTableRemark,
     showToast,
+    importTableMeta,
+    registerConnection,
   } = useAskData();
 
   const ds = state.dataSources.find((d) => d.id === id) || state.dataSources[0];
@@ -48,6 +52,136 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
   );
   const activeTableName = tableList.includes(selectedTable) ? selectedTable : tableList[0];
   const meta = state.tableMeta[activeTableName];
+
+  /* ---------- 连接登记 / 实时元数据（表清单 + 字段） ---------- */
+  const [connHost, setConnHost] = useState('');
+  const [connPort, setConnPort] = useState(ds.type === 'tsql' ? '1433' : '3306');
+  const [connUser, setConnUser] = useState('readonly_user');
+  const [connPassword, setConnPassword] = useState('');
+  const [connDatabase, setConnDatabase] = useState('');
+  const [connId, setConnId] = useState<string | null>(
+    state.connections?.[ds.id] || null
+  );
+  const [liveTables, setLiveTables] = useState<Array<{ fullName: string; name: string; type: string; rowEstimate?: number; comment?: string }>>([]);
+  const [busyConn, setBusyConn] = useState(false);
+  const [liveMessage, setLiveMessage] = useState<string | null>(null);
+  const [profile, setProfile] = useState<ColumnProfileStat[] | null>(null);
+  const [profiling, setProfiling] = useState(false);
+
+  const engineKey = ds.type === 'tsql' ? 'mssql' : ds.type === 'databricks' ? 'databricks' : 'mysql';
+
+  const handleRegisterAndLoad = async () => {
+    setBusyConn(true);
+    setLiveMessage(null);
+    try {
+      const regRes = await fetch('/api/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: ds.name,
+          engine: engineKey,
+          host: connHost,
+          port: Number(connPort),
+          user: connUser,
+          password: connPassword,
+          databases: connDatabase ? [connDatabase] : [],
+          test: true,
+        }),
+      });
+      const regJson = (await regRes.json()) as {
+        ok?: boolean;
+        error?: string;
+        connection?: { id: string };
+      };
+      if (!regRes.ok || !regJson.ok || !regJson.connection) {
+        setLiveMessage(regJson.error || '连接登记失败，请检查连接参数');
+        return;
+      }
+      const id = regJson.connection.id;
+      setConnId(id);
+      registerConnection(id, ds.id);
+
+      const tblRes = await fetch('/api/connectors/tables', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId: id }),
+      });
+      const tblJson = (await tblRes.json()) as {
+        ok?: boolean;
+        tables?: Array<{ fullName: string; name: string; type: string; rowEstimate?: number; comment?: string }>;
+        message?: string;
+      };
+      if (tblJson.ok) {
+        setLiveTables(tblJson.tables || []);
+        setLiveMessage(tblJson.message || '表清单已获取');
+      } else {
+        setLiveMessage(tblJson.message || '获取表清单失败');
+      }
+    } catch {
+      setLiveMessage('无法调用服务端连接登记接口');
+    } finally {
+      setBusyConn(false);
+    }
+  };
+
+  const handleImportLiveSchema = async (tableNames: string[]) => {
+    if (!connId) {
+      handleSyncLineage();
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await fetch('/api/connectors/schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId: connId, tables: tableNames, engine: engineKey }),
+      });
+      const json = (await res.json()) as SchemaLineageSnapshot;
+      setLineageData(json);
+      if (json.tables.length > 0) {
+        importTableMeta(tableMetasFromSchema(json.tables, ds.id));
+      }
+      showToast(json.message || '已同步表结构与字段注释到语义元数据');
+    } catch {
+      showToast('同步表结构与字段元数据失败');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleProfile = async () => {
+    if (!connId) {
+      showToast('请先登记连接并同步表清单');
+      return;
+    }
+    setProfiling(true);
+    setProfile(null);
+    try {
+      const parts = activeTableName.split('.');
+      const name = parts[parts.length - 1];
+      const schema = parts.length > 1 ? parts[parts.length - 2] : undefined;
+      const res = await fetch('/api/datasources/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId: connId, table: { name, schema } }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        columns?: ColumnProfileStat[];
+        message?: string;
+      };
+      if (json.ok && Array.isArray(json.columns)) {
+        setProfile(json.columns);
+        showToast(`数据画像完成：${json.columns.length} 个字段`);
+      } else {
+        showToast(json.message || '数据画像失败');
+      }
+    } catch {
+      showToast('无法调用数据画像接口');
+    } finally {
+      setProfiling(false);
+    }
+  };
 
   const handleSyncLineage = async () => {
     setSyncing(true);
@@ -91,6 +225,73 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
             </button>
           </div>
         </div>
+      </div>
+
+      {/* 服务端只读连接与实时元数据 */}
+      <div className="card stack-sm">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>
+            只读连接（{engineKey === 'mssql' ? 'SQL Server' : engineKey === 'databricks' ? 'Databricks' : 'MySQL'}）与实时表清单
+          </div>
+          {connId && <span className="badge badge-success">已登记连接：{connId}</span>}
+        </div>
+        <div className="grid-4">
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>主机</label>
+            <input className="input mono" value={connHost} onChange={(e) => setConnHost(e.target.value)} placeholder="crm-ro.internal" />
+          </div>
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>端口</label>
+            <input className="input mono" value={connPort} onChange={(e) => setConnPort(e.target.value)} />
+          </div>
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>用户名</label>
+            <input className="input mono" value={connUser} onChange={(e) => setConnUser(e.target.value)} />
+          </div>
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>密码</label>
+            <input className="input" type="password" value={connPassword} onChange={(e) => setConnPassword(e.target.value)} placeholder="只提交给服务端，不落盘" />
+          </div>
+        </div>
+        <div className="grid-2">
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>数据库名</label>
+            <input className="input mono" value={connDatabase} onChange={(e) => setConnDatabase(e.target.value)} placeholder="留空表示全部可见库" />
+          </div>
+          <div className="stack-sm" style={{ justifyContent: 'flex-end' }}>
+            <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-sm" disabled={busyConn} onClick={() => void handleRegisterAndLoad()}>
+                <IconRefresh size={13} />{busyConn ? '连接中...' : '测试连接并读取表清单'}
+              </button>
+            </div>
+          </div>
+        </div>
+        {liveMessage && <div className="callout" style={{ fontSize: 12 }}>{liveMessage}</div>}
+        {liveTables.length > 0 && (
+          <div className="stack-sm" style={{ maxHeight: 180, overflowY: 'auto' }}>
+            {liveTables.map((t) => (
+              <div key={t.fullName} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 10px', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
+                <span style={{ fontSize: 12 }}>
+                  <span className="mono">{t.fullName}</span>
+                  {t.comment && <span style={{ color: 'var(--fg-muted)', marginLeft: 8 }}>{t.comment}</span>}
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                  {t.type === 'VIEW' ? '视图' : '表'}
+                  {typeof t.rowEstimate === 'number' ? ` · 约 ${t.rowEstimate} 行` : ''}
+                </span>
+              </div>
+            ))}
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleImportLiveSchema(liveTables.map((t) => t.fullName))}
+              >
+                导入全部表字段到语义元数据
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {dsTables.length === 0 && (
@@ -158,9 +359,16 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                     <span className="section-title mono">{activeTableName}</span>
                     <span className="badge badge-primary">来源：{meta.remarkSrc}</span>
                   </div>
-                  <button type="button" className="btn btn-sm" onClick={() => optimizeTableRemark(activeTableName)}>
-                    <IconSparkles size={13} />AI 自动优化表描述
-                  </button>
+                  <div className="row-wrap">
+                    {connId && (
+                      <button type="button" className="btn btn-sm" disabled={profiling} onClick={() => void handleProfile()}>
+                        {profiling ? '采样中...' : '采样数据画像'}
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" onClick={() => optimizeTableRemark(activeTableName)}>
+                      <IconSparkles size={13} />AI 自动优化表描述
+                    </button>
+                  </div>
                 </div>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--fg-secondary)' }}>{meta.remark}</p>
               </div>
@@ -220,6 +428,38 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                   </tbody>
                 </table>
               </div>
+
+              {profile && profile.length > 0 && (
+                <div className="table-wrap">
+                  <div style={{ padding: '8px 12px', background: 'var(--surface)', fontSize: 12, fontWeight: 600 }}>
+                    数据画像（采样统计，样例值自动脱敏）
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>字段</th>
+                        <th>空值率</th>
+                        <th>去重值数</th>
+                        <th>最小值</th>
+                        <th>最大值</th>
+                        <th>样例值</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {profile.map((p) => (
+                        <tr key={p.column}>
+                          <td className="mono">{p.column}</td>
+                          <td className="tabular-nums">{(p.nullRatio * 100).toFixed(1)}%</td>
+                          <td className="tabular-nums">{p.distinctCount ?? '-'}</td>
+                          <td className="tabular-nums">{p.min ?? '-'}</td>
+                          <td className="tabular-nums">{p.max ?? '-'}</td>
+                          <td className="mono" style={{ fontSize: 12 }}>{p.samples.join(' / ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </>
           )}
         </>
