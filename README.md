@@ -65,7 +65,10 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 - **对话结果返回真实聚合结果集**：`/api/ask` 返回 `data.columns / data.rows / rowCount / resultNote`，统一经 PII 脱敏后返回；对话页「数据表」页签渲染真实结果并支持 CSV 导出、复制表格、保存到 Tables；**指标开放权限改由服务端判定**，不再信任客户端传入的 `metricOpen`。
 - **安全网关加固**：修复 `FROM (子查询)` 可绕过表白名单的问题（递归提取所有 FROM/JOIN 引用）；新增 `validateNoSelectStar`、已知表白名单校验（`TABLE_NOT_FOUND`）与「表名必须 `schema.table` 完整书写」校验（`TABLE_NOT_QUALIFIED`）供 NL2SQL 使用。
 - **静态原型（`docs/prototype/index.html`）**：新增 NL2SQL 演示视图（生成 SQL、敏感列拦截、结果表）、按指标区分的对话结果表，以及第 3 步选表勾选界面。
-- **单元测试**：新增 `src/__tests__/v10AskTableParity.test.ts`（23 条用例），覆盖元数据映射、数据画像、连接登记与脱敏、NL2SQL 校验与回退、429 重试、`/api/ask` 结果集与服务端权限判定（共 11 个测试文件、79 条用例）。
+- **实时查询结果脱敏与 `SELECT *` 拦截**：`/api/connectors/query` 返回的行统一经 `maskRowPii` 脱敏（手机/邮箱/人名/身份证/银行卡），执行前新增禁止 `SELECT *`（`SELECT_STAR_BLOCKED`，保留 403 白名单优先级）；字段脱敏下拉补齐「银行卡号」。
+- **表备注可编辑**：数据源详情页的表备注改为可编辑输入框（人工备注优先级最高，255 字上限），字段备注加 255 字上限提示。
+- **血缘同步走已登记连接**：详情页「同步表结构与血缘」改用 `connectionId` 与实时表清单中的完整表名，避免重复传输密码。
+- **单元测试**：新增 `src/__tests__/v10AskTableParity.test.ts`（23 条用例），覆盖元数据映射、数据画像、连接登记与脱敏、NL2SQL 校验与回退、429 重试、`/api/ask` 结果集与服务端权限判定（共 11 个测试文件、82 条用例）。
 
 
 ### v0.9.0 — 数据库接入向导、表结构与血缘关系同步、查询闭环
