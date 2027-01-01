@@ -68,6 +68,8 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
   const [liveMessage, setLiveMessage] = useState<string | null>(null);
   const [profile, setProfile] = useState<ColumnProfileStat[] | null>(null);
   const [profiling, setProfiling] = useState(false);
+  const [indexMsg, setIndexMsg] = useState<string | null>(null);
+  const [indexBusy, setIndexBusy] = useState(false);
 
   const engineKey = ds.type === 'tsql' ? 'mssql' : ds.type === 'databricks' ? 'databricks' : 'mysql';
 
@@ -184,6 +186,63 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
     }
   };
 
+  /**
+   * 用当前表的数据画像（采样得到的去重值）构建 AI Value Index。
+   * 只对字符串字段建立索引；单数据源最多 10 个字段，单字段去重值上限 50000。
+   */
+  const handleBuildValueIndex = async () => {
+    if (!connId) {
+      setIndexMsg('请先登记连接并完成「测试连接并读取表清单」');
+      showToast('请先登记连接并同步表清单');
+      return;
+    }
+    if (!profile || profile.length === 0) {
+      setIndexMsg('请先点击「采样数据画像」，用字段的去重值构建索引');
+      showToast('请先采样数据画像');
+      return;
+    }
+    setIndexBusy(true);
+    setIndexMsg(null);
+    try {
+      const parts = activeTableName.split('.');
+      const tableShort = parts[parts.length - 1] || activeTableName;
+      const stringFields = new Set(
+        (meta?.fields || [])
+          .filter((f) => /char|text|string/i.test(f.type) && !f.hidden)
+          .map((f) => f.name)
+      );
+      let built = 0;
+      const failures: string[] = [];
+      for (const p of profile) {
+        if (!stringFields.has(p.column)) continue;
+        const res = await fetch('/api/indexes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dataset: ds.id,
+            table: activeTableName,
+            column: p.column,
+            type: meta?.fields.find((f) => f.name === p.column)?.type,
+            values: p.samples,
+          }),
+        });
+        const json = (await res.json()) as { ok?: boolean; error?: string };
+        if (json.ok) built++;
+        else failures.push(`${tableShort}.${p.column}: ${json.error || '失败'}`);
+      }
+      const msg =
+        built > 0
+          ? `已为 ${tableShort} 的 ${built} 个字符串字段构建 Value Index${failures.length ? `，${failures.length} 个字段未通过：${failures.slice(0, 3).join('；')}` : ''}`
+          : `未构建任何索引：${failures.slice(0, 3).join('；') || '当前表没有可索引的字符串字段'}`;
+      setIndexMsg(msg);
+      showToast(built > 0 ? `已构建 ${built} 个字段值索引` : '未构建任何索引');
+    } catch {
+      setIndexMsg('无法调用索引构建接口');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
+
   const handleSyncLineage = async () => {
     setSyncing(true);
     try {
@@ -222,8 +281,8 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
             <button type="button" className="btn btn-sm" disabled={syncing} onClick={() => void handleSyncLineage()}>
               <IconRefresh size={13} />{syncing ? '同步中...' : '同步表结构与血缘'}
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => showToast('已触发 Value Index 异步构建')}>
-              <IconSparkles size={13} />构建 Value Index
+            <button type="button" className="btn btn-primary btn-sm" disabled={indexBusy} onClick={() => void handleBuildValueIndex()}>
+              <IconSparkles size={13} />{indexBusy ? '构建中...' : '构建 Value Index'}
             </button>
           </div>
         </div>
@@ -269,6 +328,7 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
           </div>
         </div>
         {liveMessage && <div className="callout" style={{ fontSize: 12 }}>{liveMessage}</div>}
+        {indexMsg && <div className="callout" style={{ fontSize: 12 }}>{indexMsg}</div>}
         {liveTables.length > 0 && (
           <div className="stack-sm" style={{ maxHeight: 180, overflowY: 'auto' }}>
             {liveTables.map((t) => (

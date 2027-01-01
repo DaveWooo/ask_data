@@ -37,6 +37,17 @@ export default function ConnectionsPage() {
   const [lastError, setLastError] = useState<string>('');
   const [lastFailedSql, setLastFailedSql] = useState<string>('');
   const [nlAttempts, setNlAttempts] = useState(0);
+  const [perfReport, setPerfReport] = useState<{
+    score: number;
+    grade: string;
+    summary: string;
+    findings: Array<{ level: string; code: string; message: string; suggestion: string }>;
+  } | null>(null);
+  const [perfBusy, setPerfBusy] = useState(false);
+  const [trainQuestion, setTrainQuestion] = useState('');
+  const [trainSql, setTrainSql] = useState('');
+  const [trainMsg, setTrainMsg] = useState<string | null>(null);
+  const [trainBusy, setTrainBusy] = useState(false);
 
   const semanticTables = useMemo(() => {
     return Object.entries(state.tableMeta).map(([name, meta]) => ({
@@ -208,6 +219,72 @@ export default function ConnectionsPage() {
     }
   };
 
+  const handleAnalyzePerformance = async () => {
+    setPerfBusy(true);
+    try {
+      const res = await fetch('/api/sql/performance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sql }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        score?: number;
+        grade?: string;
+        summary?: string;
+        findings?: Array<{ level: string; code: string; message: string; suggestion: string }>;
+        error?: string;
+      };
+      if (json.ok) {
+        setPerfReport({
+          score: json.score ?? 0,
+          grade: json.grade || 'D',
+          summary: json.summary || '',
+          findings: json.findings || [],
+        });
+        showToast(`SQL 性能评分 ${json.score ?? 0}（${json.grade}）`);
+      } else {
+        showToast(json.error || 'SQL 性能分析失败');
+      }
+    } catch {
+      showToast('无法调用 SQL 性能分析接口');
+    } finally {
+      setPerfBusy(false);
+    }
+  };
+
+  const handleSaveTraining = async () => {
+    setTrainBusy(true);
+    setTrainMsg(null);
+    try {
+      const res = await fetch('/api/training', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataset: connectionId || 'demo',
+          question: trainQuestion,
+          sql: trainSql || sql,
+          dialect: engine === 'mssql' ? 'tsql' : 'mysql',
+          source: 'manual',
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string; sample?: { id: string } };
+      if (json.ok && json.sample) {
+        setTrainMsg(`已收录训练样本（${json.sample.id}），后续 NL2SQL 会把它作为 few-shot 参考`);
+        showToast('训练样本已保存');
+        setTrainQuestion('');
+        setTrainSql('');
+      } else {
+        setTrainMsg(json.error || '训练样本未通过校验');
+        showToast(json.error || '训练样本未通过校验');
+      }
+    } catch {
+      setTrainMsg('无法调用训练集接口');
+    } finally {
+      setTrainBusy(false);
+    }
+  };
+
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
@@ -353,6 +430,81 @@ export default function ConnectionsPage() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* SQL 静态性能分析 */}
+      <div className="card stack-sm">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>SQL 性能分析（静态检查，不连接数据库）</div>
+          <button type="button" className="btn btn-sm" disabled={perfBusy} onClick={() => void handleAnalyzePerformance()}>
+            {perfBusy ? '分析中...' : '分析当前 SQL'}
+          </button>
+        </div>
+        {perfReport ? (
+          <div className="stack-sm">
+            <div className="row-wrap">
+              <span className={`badge ${perfReport.grade === 'A' ? 'badge-success' : perfReport.grade === 'D' ? 'badge-warning' : ''}`}>
+                性能评分 {perfReport.score} · {perfReport.grade}
+              </span>
+              <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{perfReport.summary}</span>
+            </div>
+            {perfReport.findings.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>未发现明显性能问题。</div>
+            ) : (
+              <div className="stack-sm">
+                {perfReport.findings.map((f) => (
+                  <div key={f.code} className="callout" style={{ fontSize: 12 }}>
+                    <strong>[{f.level}] {f.code}</strong>：{f.message}
+                    <div style={{ color: 'var(--fg-muted)', marginTop: 2 }}>建议：{f.suggestion}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+            点击「分析当前 SQL」：检查全表扫描、SELECT *、字段函数导致索引失效、前置通配 LIKE、缺少 LIMIT/TOP、JOIN 无 ON 等常见问题。
+          </div>
+        )}
+      </div>
+
+      {/* 训练集（Golden SQL） */}
+      <div className="card stack-sm">
+        <div style={{ fontWeight: 600, fontSize: 13 }}>训练集（问题 + 正确 SQL，作为 NL2SQL 的 few-shot 参考）</div>
+        <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+          保存时会校验：必须是只读查询、不能使用 SELECT *、表名必须带 schema（如 crm_dw.dbo.dws_crm_opp_funnel_wide），且同一数据源内问题不能重复。
+        </div>
+        <div className="grid-2">
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>用户问题</label>
+            <input
+              className="input"
+              value={trainQuestion}
+              onChange={(e) => setTrainQuestion(e.target.value)}
+              placeholder="例如：按渠道统计 2026 年 11 月有效线索数"
+            />
+          </div>
+          <div className="stack-sm">
+            <label style={{ fontSize: 12, color: 'var(--fg-muted)' }}>正确 SQL（留空则使用上方当前 SQL）</label>
+            <input
+              className="input mono"
+              value={trainSql}
+              onChange={(e) => setTrainSql(e.target.value)}
+              placeholder="SELECT channel_name, COUNT(*) AS cnt FROM crm_dw.dws_crm_lead_conversion_wide GROUP BY channel_name;"
+            />
+          </div>
+        </div>
+        <div className="row-wrap">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={trainBusy || !trainQuestion.trim()}
+            onClick={() => void handleSaveTraining()}
+          >
+            {trainBusy ? '保存中...' : '收录到训练集'}
+          </button>
+          {trainMsg && <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{trainMsg}</span>}
+        </div>
       </div>
     </div>
   );

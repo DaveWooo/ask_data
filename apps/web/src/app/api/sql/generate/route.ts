@@ -13,6 +13,8 @@ interface GenerateBody {
   dialect?: SqlDialect;
   role?: Role;
   tables?: SemanticTableInfo[];
+  /** 所属数据源标识（训练集 / 字段值索引用） */
+  dataset?: string;
   rls?: { field: string; op: string; value: string };
   /** 可选：服务端登记的连接 id（推荐，密码不出服务端） */
   connectionId?: string;
@@ -49,6 +51,7 @@ export async function POST(req: Request) {
       rls: body.rls,
       lastError: body.lastError,
       lastSql: body.lastSql,
+      dataset: body.dataset || body.connectionId,
     };
 
     const generated = await generateSqlFromQuestion(nlReq);

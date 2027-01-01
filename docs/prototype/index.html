@@ -1476,6 +1476,40 @@
       if (!state.dsNlResult) state.dsNlResult = null;
       if (!state.dsNlMessage) state.dsNlMessage = '';
       if (!state.dsWizTables) state.dsWizTables = ['crm_dw.dws_crm_lead_conversion_wide', 'crm_dw.dim_channel_cost'];
+      if (state.perfReport === undefined) state.perfReport = null;
+      if (state.trainSamples === undefined) state.trainSamples = [];
+    }
+
+    function protoAnalyzeSql() {
+      const sql = (state.dsQuerySql || '').trim();
+      if (!sql) { state.perfReport = { score: 0, grade: 'D', summary: 'SQL 为空', findings: [] }; renderMain(); return; }
+      const lower = sql.toLowerCase();
+      const findings = [];
+      let score = 100;
+      if (/select\s+(distinct\s+)?(\w+\.)?\*/.test(lower)) { findings.push({ level: 'error', code: 'SELECT_STAR', message: '使用了 SELECT *，会读取并传输全部字段', suggestion: '显式列出必需的字段' }); score -= 25; }
+      if (!/\bwhere\b/.test(lower)) { findings.push({ level: 'warning', code: 'NO_WHERE', message: '没有 WHERE 过滤条件，可能全表扫描', suggestion: '补充时间范围或分区键过滤' }); score -= 10; }
+      if (!/\blimit\s+\d+\b/.test(lower) && !/\btop\s+\d+\b/.test(lower)) { findings.push({ level: 'info', code: 'NO_LIMIT', message: '结果集没有 LIMIT / TOP 上限', suggestion: '加 LIMIT 1000 或 TOP 1000' }); score -= 3; }
+      if (/\b(year|month|date_format|format|substring|cast|convert|lower|upper|trim)\s*\(/.test(lower)) { findings.push({ level: 'warning', code: 'FUNCTION_ON_COLUMN', message: '条件中对字段使用了函数，可能导致索引失效', suggestion: '把函数移到常量侧或改用范围查询' }); score -= 10; }
+      if (/like\s+'%/.test(sql.toLowerCase())) { findings.push({ level: 'warning', code: 'WILDCARD_LIKE', message: "LIKE 以 % 开头，无法使用前缀索引", suggestion: '改为前缀匹配或用字段值索引做精确值匹配' }); score -= 10; }
+      if (/\bjoin\b/.test(lower) && !/\bon\b/.test(lower)) { findings.push({ level: 'error', code: 'JOIN_WITHOUT_ON', message: 'JOIN 缺少 ON 条件，可能产生笛卡尔积', suggestion: '补充关联键条件' }); score -= 25; }
+      score = Math.max(0, score);
+      state.perfReport = { score, grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'D', summary: findings.length ? '共发现 ' + findings.length + ' 个性能提示。' : '未发现明显性能问题。', findings };
+      showToast('SQL 性能评分 ' + score);
+      renderMain();
+    }
+
+    function protoSaveTraining() {
+      const q = (state.trainQuestion || '').trim();
+      const sql = (state.trainSql || '').trim();
+      if (!q) { state.trainMsg = '问题描述不能为空'; renderMain(); return; }
+      if (!/^(select|with)\b/i.test(sql)) { state.trainMsg = '训练数据只能是只读 SELECT 查询'; renderMain(); return; }
+      if (/select\s+(distinct\s+)?(\w+\.)?\*/.test(sql.toLowerCase())) { state.trainMsg = '训练数据 SQL 不能使用 SELECT *'; renderMain(); return; }
+      if (!/\bfrom\s+[\w]+\.[\w]+/i.test(sql)) { state.trainMsg = '训练数据 SQL 只能使用 schema.table 完整表名'; renderMain(); return; }
+      if (state.trainSamples.some(t => t.question === q)) { state.trainMsg = '同一数据源中该问题已存在，请修改问题描述'; renderMain(); return; }
+      state.trainSamples.unshift({ question: q, sql });
+      state.trainMsg = '已收录训练样本，后续 NL2SQL 会把它作为 few-shot 参考';
+      state.trainQuestion = ''; state.trainSql = '';
+      renderMain();
     }
 
     function protoBuildNlSql() {
@@ -1553,7 +1587,7 @@
     function viewDataSources() {
       ensureDsProtoState();
       const subTabs = `<div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--content)]/60 p-0.5 text-xs">
-        ${[['list','数据源列表'],['wizard','添加数据源向导'],['lineage','表结构与血缘'],['query','只读数据查询']].map(([k,l])=>`<button onclick="state.dsMode='${k}';renderMain()" class="px-3 py-1 rounded-md transition-colors ${state.dsMode===k?'bg-[var(--card)] font-medium shadow-sm text-[var(--foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>`).join('')}
+        ${[['list','数据源列表'],['wizard','添加数据源向导'],['lineage','表结构与血缘'],['query','只读数据查询'],['perf','SQL 性能分析 / 训练集']].map(([k,l])=>`<button onclick="state.dsMode='${k}';renderMain()" class="px-3 py-1 rounded-md transition-colors ${state.dsMode===k?'bg-[var(--card)] font-medium shadow-sm text-[var(--foreground)]':'text-[var(--muted-foreground)]'}">${l}</button>`).join('')}
       </div>`;
 
       if (state.dsMode === 'wizard') {
@@ -1668,6 +1702,34 @@
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>`;
+      }
+
+      if (state.dsMode === 'perf') {
+        return `<div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1"><h1 class="text-xl font-semibold">SQL 性能分析</h1><p class="text-xs text-[var(--muted-foreground)]">静态检查只读 SQL 的全表扫描、SELECT *、字段函数、前置通配 LIKE 等常见性能问题</p></div>
+            ${subTabs}
+          </div>
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-semibold">待分析 SQL</div>
+              <button onclick="protoAnalyzeSql()" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">分析 SQL</button>
+            </div>
+            <textarea oninput="state.dsQuerySql=this.value" rows="3" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 mono text-xs">${esc(state.dsQuerySql)}</textarea>
+            ${state.perfReport ? `<div class="space-y-2">
+              <div class="flex items-center gap-2"><span class="px-2 py-0.5 rounded-full ${state.perfReport.grade==='A'?'bg-[var(--success)]/12 text-[var(--success)]':'bg-[var(--warning)]/15 text-[var(--warning)]'}">性能评分 ${state.perfReport.score} · ${state.perfReport.grade}</span><span class="text-[var(--muted-foreground)]">${esc(state.perfReport.summary)}</span></div>
+              ${state.perfReport.findings.map(f=>`<div class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)]"><span class="font-medium">[${f.level}] ${f.code}</span>：${esc(f.message)}<div class="text-[var(--muted-foreground)] mt-1">建议：${esc(f.suggestion)}</div></div>`).join('') || '<div class="text-[var(--muted-foreground)]">未发现明显性能问题。</div>'}
+            </div>` : `<div class="text-[var(--muted-foreground)]">点击「分析 SQL」查看性能评分与改进建议。</div>`}
+          </div>
+          <div class="rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-5 space-y-3 text-xs">
+            <div class="font-semibold">训练集（问题 + 正确 SQL，作为 NL2SQL 的 few-shot 参考）</div>
+            <div class="text-[var(--muted-foreground)]">保存时校验：只读、禁用 SELECT *、表名必须带 schema、同一数据源问题不重复。</div>
+            <div class="space-y-1"><label class="font-medium">用户问题</label><input value="${esc(state.trainQuestion||'')}" oninput="state.trainQuestion=this.value" placeholder="例如：按渠道统计 2026 年 11 月有效线索数" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2"/></div>
+            <div class="space-y-1"><label class="font-medium">正确 SQL</label><input value="${esc(state.trainSql||'')}" oninput="state.trainSql=this.value" placeholder="SELECT channel_name, COUNT(*) FROM crm_dw.dws_crm_lead_conversion_wide GROUP BY channel_name" class="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 mono"/></div>
+            <div class="flex items-center gap-2"><button onclick="protoSaveTraining()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">收录到训练集</button>${state.trainMsg ? `<span class="text-[var(--muted-foreground)]">${esc(state.trainMsg)}</span>` : ''}</div>
+            ${(state.trainSamples && state.trainSamples.length) ? `<div class="space-y-1">${state.trainSamples.map(t=>`<div class="p-2 rounded-lg bg-[var(--content)]/60 mono">${esc(t.question)} → ${esc(t.sql.slice(0,80))}${t.sql.length>80?'…':''}</div>`).join('')}</div>` : ''}
           </div>
         </div>`;
       }

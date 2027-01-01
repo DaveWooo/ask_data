@@ -55,6 +55,16 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.13.0 — 服务端训练集（few-shot）、AI 字段值索引、SQL 静态性能分析
+- **训练集服务端实现 (`semanticStore.ts` + `/api/training`)**：支持「问题 + 正确 SQL」样本的保存、列表、相似问题召回、启用/停用与删除；保存校验对齐 AskTable：只读、禁用 `SELECT *`、表名必须 `schema.table`、同一数据源问题不可重复；`/api/training?question=` 返回相似样本召回。
+- **AI Value Index (`semanticStore.ts` + `/api/indexes`)**：基于数据画像采样值为字符串字段建立去重值索引（单值 ≤ 256、去重上限 50000、单数据源 10 个索引字段，超限返回明确错误码）；数据源详情页「构建 Value Index」改为真实构建，完成后给出每个字段的成功/失败明细。
+- **NL2SQL 提示词注入 (`nl2sql.ts`)**：构建提示词时按问题召回最多 3 条训练集样本作为 few-shot 参考，并注入字段值索引命中（把问题中的口语/简称映射到库中实际值）；`/api/sql/generate` 与真实问数链路透传 `dataset` 标识。
+- **SQL 静态性能分析 (`sqlPerformance.ts` + `/api/sql/performance`)**：不连数据库即可对只读 SQL 打分（A/B/C/D）并给出改进建议，覆盖 `SELECT *`、无 `WHERE`、缺 `LIMIT/TOP`、字段上套函数、前置通配 `LIKE '%'`、`JOIN` 无 `ON`、多 `OR`、多层子查询与直查 ODS 原始表。
+- **数据接入页新增面板**：可对当前 SQL 一键做性能分析；可把「问题 + SQL」收录进训练集（留空 SQL 时使用当前 SQL）。
+- **静态原型 (`docs/prototype/index.html`)**：数据源页签新增「SQL 性能分析 / 训练集」视图，支持离线演示性能评分与训练集收录校验。
+- **单元测试**：新增 `src/__tests__/v13SemanticTuning.test.ts`（14 条用例），覆盖训练集校验/召回/接口、值索引构建与限制/提示解析、性能分析规则与接口、提示词注入（共 12 个测试文件、100 条用例）。
+
+
 ### v0.12.0 — 主键与库注释采集、表/字段备注来源对齐 AskTable、训练集 SQL 校验
 - **SQL Server / MySQL 元数据更完整 (`dbConnector.ts`)**：SQL Server 同步时新增采集主键（`sys.indexes` 主键列）、字段注释与表描述（`sys.extended_properties` 的 `MS_Description`）；MySQL 同步补充表注释（`information_schema.TABLES.TABLE_COMMENT`），字段白名单/注释与表备注一起写入语义元数据，保持「人工 > 库注释 > AI」的来源优先级。
 - **训练集（Golden SQL）收录校验升级 (`auditAndGolden.ts` + `/api/golden/save`)**：除只读校验外，新增禁止 `SELECT *` 与「表名必须 `schema.table` 完整书写」校验，与 AskTable 训练集保存校验一致；分析画卷收录提示同步更新。

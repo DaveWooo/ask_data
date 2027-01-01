@@ -7,6 +7,7 @@ import {
   type KnownTableMatcher,
 } from '@/lib/securityGateway';
 import { chatCompletion, isLlmConfigured, type LlmConfig } from '@/lib/llmClient';
+import { recallTrainingSamples, resolveValueIndexHints } from '@/lib/semanticStore';
 
 export interface SemanticColumnInfo {
   name: string;
@@ -34,6 +35,8 @@ export interface Nl2SqlRequest {
   /** 最近一次失败的错误原文，用于让模型修正 SQL 后重试 */
   lastError?: string;
   lastSql?: string;
+  /** 所属数据源标识，用于召回训练集与字段值索引 */
+  dataset?: string;
 }
 
 export interface Nl2SqlSuccess {
@@ -63,7 +66,8 @@ function quoteIdent(name: string, dialect: SqlDialect): string {
   return dialect === 'tsql' ? `[${clean}]` : `\`${clean}\``;
 }
 
-function buildPrompt(req: Nl2SqlRequest): string {
+export function buildPrompt(req: Nl2SqlRequest): string {
+  // exported for 单元测试与排查提示词构建
   const lines: string[] = [];
   lines.push('你是 CRM 数据分析师，只能编写单条只读 SELECT / WITH 查询 SQL，不得包含任何写操作、DDL、分号多语句或 SELECT *。');
   lines.push(`目标数据库方言：${req.dialect === 'tsql' ? 'SQL Server / T-SQL（使用 [表名] 引号）' : req.dialect === 'mysql' ? 'MySQL 8.0（使用 `表名` 引号）' : 'Databricks SQL（使用 `库`.`schema`.`表` 三级命名空间）'}`);
@@ -80,6 +84,28 @@ function buildPrompt(req: Nl2SqlRequest): string {
       lines.push(`    ${c.name}${c.type ? ` (${c.type})` : ''}：${c.remark || '（暂无备注）'}`);
     }
   }
+  // 训练集（问题 + 正确 SQL 的 few-shot 参考）
+  const samples = recallTrainingSamples(req.question, req.dataset, 3);
+  if (samples.length > 0) {
+    lines.push('');
+    lines.push('## 历史相似问题的正确 SQL（训练集参考，注意只在结构相似时复用写法）');
+    for (const s of samples) {
+      lines.push(`问题：${s.question}`);
+      lines.push('SQL：');
+      lines.push(s.sql);
+    }
+  }
+
+  // AI 值索引：把问题中的简称/口语映射到库中实际存储值
+  const hints = resolveValueIndexHints(req.question, req.dataset);
+  if (hints.length > 0) {
+    lines.push('');
+    lines.push('## 字段值索引命中（问题里的说法对应数据库实际值）');
+    for (const h of hints) {
+      lines.push(`- ${h.table}.${h.column}：问题命中「${h.matched.join(' / ')}」，实际存储值示例：${h.stored.join(' / ')}`);
+    }
+  }
+
   lines.push('');
   lines.push('## 生成要求');
   lines.push('1. 只输出一条 SQL 语句，用 ```sql 代码块包裹，不要输出解释。');

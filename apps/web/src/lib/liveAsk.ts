@@ -34,6 +34,8 @@ export interface LiveAskInput {
   role: Role;
   connectionId: string;
   tables: SemanticTableInfo[];
+  /** 所属数据源标识（用于训练集与字段值索引召回） */
+  dataset?: string;
   thinkMode?: 'fast' | 'deep';
   skill?: string | null;
 }
@@ -167,6 +169,7 @@ export async function runLiveAsk(input: LiveAskInput): Promise<LiveAskResult> {
       rls: rls ? { field: rls.field, op: rls.op, value: rls.value } : undefined,
       lastError: lastError || undefined,
       lastSql: lastSql || undefined,
+      dataset: input.dataset ?? conn.id,
     });
     if (!gen.ok) {
       return {
