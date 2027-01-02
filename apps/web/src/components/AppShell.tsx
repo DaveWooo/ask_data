@@ -42,7 +42,7 @@ import {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { state, toast, setRole, toggleTheme, resetDemo, showToast, openModal } = useAskData();
+  const { state, sessionMemberId, toast, setRole, toggleTheme, resetDemo, showToast, openModal } = useAskData();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -287,6 +287,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   role="tab"
                   aria-selected={state.role === r}
+                  disabled={Boolean(sessionMemberId)}
+                  title={
+                    sessionMemberId
+                      ? '当前登录会话已绑定成员身份，角色由服务端成员身份决定，无法切换'
+                      : undefined
+                  }
                   className={`seg-btn ${state.role === r ? 'active' : ''}`}
                   onClick={() => handleRoleSwitch(r)}
                 >

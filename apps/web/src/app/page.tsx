@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ROLE_META, getOpenMetricsForRole } from '@/data/seed';
@@ -22,24 +22,13 @@ import {
 
 export default function WelcomePage() {
   const router = useRouter();
-  const { state, setThinkMode, createChat, openModal, showToast } = useAskData();
+  const { state, sessionMemberId, setThinkMode, createChat, openModal, showToast } = useAskData();
   const [question, setQuestion] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [asMember, setAsMember] = useState('');
-  const [sessionMemberId, setSessionMemberId] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    fetch('/api/auth/status')
-      .then((r) => r.json())
-      .then((json: { required?: boolean; memberId?: string }) => {
-        setSessionMemberId(json.memberId);
-      })
-      .catch(() => {
-        // ignore
-      });
-  }, []);
 
   const openMetrics = useMemo(
     () => getOpenMetricsForRole(state.metrics, state.role),

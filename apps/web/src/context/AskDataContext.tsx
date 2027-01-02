@@ -17,6 +17,8 @@ const STORAGE_KEY = 'askdata_web_state_v1';
 
 interface AskDataContextValue {
   state: AskDataState;
+  /** 会话绑定的成员 id（由成员令牌登录产生）；未绑定时为 undefined */
+  sessionMemberId?: string;
   toast: string | null;
   modal: ModalPayload | null;
   showToast: (msg: string) => void;
@@ -98,6 +100,7 @@ function nowStr() {
 export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AskDataState>(INITIAL_STATE);
   const [hydrated, setHydrated] = useState(false);
+  const [sessionMemberId, setSessionMemberId] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalPayload | null>(null);
 
@@ -130,6 +133,32 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
   }, [state.theme]);
+
+  // 会话由成员令牌绑定了成员身份时：把界面角色与该成员数据角色对齐，
+  // 避免出现「以执行层登录、界面却显示数据分析师全量视图」的错位。
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/status')
+      .then((r) => r.json())
+      .then((json: { memberId?: string }) => {
+        if (cancelled || !json.memberId) return;
+        const memberId = json.memberId;
+        setSessionMemberId(memberId);
+        setState((prev) => {
+          const member = prev.members.find((m) => m.id === memberId);
+          if (!member) return prev;
+          const mapped: Role =
+            member.dataRole === '管理层' ? 'management' : member.dataRole === '执行层' ? 'execution' : 'analyst';
+          return mapped === prev.role ? prev : { ...prev, role: mapped };
+        });
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1326,6 +1355,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     <AskDataContext.Provider
       value={{
         state,
+        sessionMemberId,
         toast,
         modal,
         showToast,
