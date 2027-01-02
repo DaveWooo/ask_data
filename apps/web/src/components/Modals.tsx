@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { AGENT_TEMPLATES } from '@/data/seed';
 import { useAskData } from '@/context/AskDataContext';
-import type { ModalPayload } from '@/types/askdata';
+import type { ModalPayload, SkillScope } from '@/types/askdata';
 import { PersonaAvatar } from '@/components/PersonaAvatar';
 import { Switch } from '@/components/Switch';
 import {
@@ -43,6 +44,7 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
     fillMemberVar,
     addCanvasNode,
     importCsvAnalysis,
+    importExcelDataset,
   } = useAskData();
 
   const [nameInput, setNameInput] = useState(() => (modal.type === 'create_policy' ? '华南管理层-只读' : ''));
@@ -59,7 +61,7 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
     }
     if (modal.type === 'pick_agent_datasource' && modal.data?.agentId) {
       const a = state.agents.find((x) => x.id === modal.data?.agentId);
-      return a ? state.dataSources.filter((d) => a.sources.includes(d.name)).map((d) => d.id) : [];
+      return a ? state.dataSources.filter((d) => a.sources.includes(d.id) || a.sources.includes(d.name)).map((d) => d.id) : [];
     }
     return [];
   });
@@ -68,6 +70,10 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
     () => (modal.data?.kind as 'schedule' | 'monitor') || 'schedule'
   );
   const [domainInput, setDomainInput] = useState('opp_funnel');
+  const [skillScope, setSkillScope] = useState<SkillScope>('both');
+  const [uploadFileObj, setUploadFileObj] = useState<File | null>(null);
+  const [importingFile, setImportingFile] = useState(false);
+  const [embedOpen, setEmbedOpen] = useState(false);
 
   const isWide = modal.type === 'create_agent';
 
@@ -250,30 +256,59 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
           const shareKey = modal.data.key;
           const label = modal.data.label || '内容';
           const on = !!state.publicShareLinks[shareKey];
-          const url = `https://askdata.internal/share/${shareKey}`;
+          const sharePath = `/share/${shareKey}`;
+          const url = typeof window !== 'undefined' ? `${window.location.origin}${sharePath}` : sharePath;
+          const iframeCode = `<iframe src="${url}" width="100%" height="680" style="border:0;border-radius:12px;" loading="lazy"></iframe>`;
           return (
             <>
-              {header(`分享${label}`)}
+              {header(`分享${label}`, '公开只读链接与 AI Search / CRM 侧边栏嵌入（自动剥离 SQL）')}
               <div className="callout" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div>
                   <div style={{ fontWeight: 600 }}>启用公开链接（只读）</div>
-                  <div style={{ color: 'var(--fg-muted)', marginTop: 2 }}>关闭后原链接立即失效</div>
+                  <div style={{ color: 'var(--fg-muted)', marginTop: 2 }}>关闭后原链接立即失效，免登录访问时仅返回脱敏聚合结果</div>
                 </div>
                 <Switch checked={on} onChange={() => toggleShareLink(shareKey)} />
               </div>
               {on && (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input className="input mono" readOnly value={url} />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(url).catch(() => {});
-                      showToast('分享链接已复制');
-                    }}
-                  >
-                    复制
-                  </button>
+                <div className="stack-sm">
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input className="input mono" readOnly value={url} />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(url).catch(() => {});
+                        showToast('分享链接已复制');
+                      }}
+                    >
+                      复制
+                    </button>
+                  </div>
+                  <div className="row-wrap">
+                    <Link href={sharePath} className="btn btn-sm" onClick={closeModal}>
+                      <IconArrowUpRight size={13} />打开只读预览
+                    </Link>
+                    <button type="button" className="btn btn-sm" onClick={() => setEmbedOpen((v) => !v)}>
+                      {embedOpen ? '收起嵌入代码' : 'AI Search / iframe 嵌入代码'}
+                    </button>
+                  </div>
+                  {embedOpen && (
+                    <div className="stack-sm">
+                      <textarea className="textarea mono" rows={3} readOnly value={iframeCode} />
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(iframeCode).catch(() => {});
+                            showToast('已复制 iframe 嵌入代码');
+                          }}
+                        >
+                          复制嵌入代码
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -417,14 +452,21 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
 
         {modal.type === 'create_skill' && (
           <>
-            {header('创建分析技能')}
+            {header('创建分析技能', '创建后自动生成 AskTable 四段结构化指令模板')}
             <div className="stack-md">
+              <div className="segmented" style={{ width: 'fit-content' }}>
+                {([['both', '对话和看板'], ['chat', '仅对话'], ['dashboard', '仅看板']] as Array<[SkillScope, string]>).map(([k, lbl]) => (
+                  <button key={k} type="button" className={`seg-btn ${skillScope === k ? 'active' : ''}`} onClick={() => setSkillScope(k)}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
               <input className="input" placeholder="技能名称，如：大客户赢单复盘" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
               <textarea className="textarea" rows={3} placeholder="技能说明..." value={extraInput} onChange={(e) => setExtraInput(e.target.value)} />
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="btn" onClick={closeModal}>取消</button>
-              <button type="button" className="btn btn-primary" onClick={() => { createSkill(nameInput || '新建分析技能', extraInput || 'CRM 自定义分析指令'); closeModal(); }}>创建</button>
+              <button type="button" className="btn btn-primary" onClick={() => { createSkill(nameInput || '新建分析技能', extraInput || 'CRM 自定义分析指令', skillScope); closeModal(); }}>创建</button>
             </div>
           </>
         )}
@@ -534,38 +576,76 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
 
         {modal.type === 'import_excel' && (
           <>
-            {header('导入 CSV 临时分析（自动 PII 脱敏）', '单文件建议不超过 10MB，手机号/邮箱/联系人自动掩码，零原始明文出域')}
+            {header('导入 Excel / CSV 数据集分析（自动 PII 脱敏）', '支持 .xlsx / .xls 多工作表与 .csv / .tsv，自动建表脱敏并支持自然语言只读 SQL 查询')}
             <div className="stack-sm">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   type="file"
-                  accept=".csv,text/csv"
+                  accept=".xlsx,.xls,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   style={{ fontSize: 12 }}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
                     setNameInput(file.name);
-                    void file.text().then((txt) => setExtraInput(txt));
+                    if (/\.(xlsx|xls)$/i.test(file.name)) {
+                      setUploadFileObj(file);
+                      setExtraInput(`已选择 Excel 文件：${file.name}（${Math.max(1, Math.round(file.size / 1024))} KB），点击下方按钮直接上传多工作表建表分析。`);
+                    } else {
+                      setUploadFileObj(null);
+                      void file.text().then((txt) => setExtraInput(txt));
+                    }
                   }}
                 />
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setNameInput('crm_leads_sample.csv');
-                    setExtraInput(
-                      'lead_id,contact_name,contact_phone,contact_email,channel_name,ad_cost\nL1001,王建国,13812345678,wangjg@acme.cn,行业峰会,420\nL1002,李晨,13987654321,lichen@beta.cn,信息流投放,980\nL1003,陈思琪,13711223344,chensq@gamma.cn,老客转介绍,180'
-                    );
-                  }}
-                >
-                  填充示例线索 CSV
-                </button>
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={importingFile}
+                    onClick={async () => {
+                      setImportingFile(true);
+                      try {
+                        const res = await fetch('/api/files?sample=xlsx');
+                        const sample = (await res.json()) as { ok?: boolean; fileName?: string; content?: string };
+                        if (!sample.ok || !sample.content) {
+                          showToast('加载示例工作簿失败');
+                          return;
+                        }
+                        const cid = await importExcelDataset(
+                          { fileName: sample.fileName || 'crm_multi_sheet_sample.xlsx', content: sample.content, format: 'xlsx' },
+                          modal.data?.agentId
+                        );
+                        closeModal();
+                        if (cid) router.push(`/chat/${cid}`);
+                      } finally {
+                        setImportingFile(false);
+                      }
+                    }}
+                  >
+                    加载双工作表 .xlsx 示例
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setUploadFileObj(null);
+                      setNameInput('crm_leads_sample.csv');
+                      setExtraInput(
+                        'lead_id,contact_name,contact_phone,contact_email,channel_name,ad_cost\nL1001,王建国,13812345678,wangjg@acme.cn,行业峰会,420\nL1002,李晨,13987654321,lichen@beta.cn,信息流投放,980\nL1003,陈思琪,13711223344,chensq@gamma.cn,老客转介绍,180'
+                      );
+                    }}
+                  >
+                    填充示例 CSV
+                  </button>
+                </div>
               </div>
               <textarea
                 className="textarea mono"
                 rows={5}
                 value={extraInput}
-                onChange={(e) => setExtraInput(e.target.value)}
+                onChange={(e) => {
+                  setUploadFileObj(null);
+                  setExtraInput(e.target.value);
+                }}
                 placeholder="lead_id,contact_phone,contact_email,channel_name,ad_cost&#10;L1001,13812345678,user@corp.com,行业峰会,420"
               />
             </div>
@@ -574,18 +654,33 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={importingFile}
                 onClick={async () => {
-                  const text = extraInput.trim();
-                  if (!text) {
-                    showToast('请先选择 CSV 文件或点击「填充示例线索 CSV」');
-                    return;
+                  setImportingFile(true);
+                  try {
+                    if (uploadFileObj) {
+                      const cid = await importExcelDataset(uploadFileObj, modal.data?.agentId);
+                      closeModal();
+                      if (cid) router.push(`/chat/${cid}`);
+                      return;
+                    }
+                    const text = extraInput.trim();
+                    if (!text) {
+                      showToast('请先选择 Excel/CSV 文件或加载示例');
+                      return;
+                    }
+                    const cid =
+                      modal.data?.agentId
+                        ? await importExcelDataset({ fileName: nameInput || 'uploaded_leads.csv', content: text, format: 'csv' }, modal.data.agentId)
+                        : await importCsvAnalysis(nameInput || 'uploaded_leads.csv', text);
+                    closeModal();
+                    if (cid) router.push(`/chat/${cid}`);
+                  } finally {
+                    setImportingFile(false);
                   }
-                  const cid = await importCsvAnalysis(nameInput || 'uploaded_leads.csv', text);
-                  closeModal();
-                  if (cid) router.push(`/chat/${cid}`);
                 }}
               >
-                导入并脱敏分析
+                {importingFile ? '正在解析...' : '导入并脱敏分析'}
               </button>
             </div>
           </>

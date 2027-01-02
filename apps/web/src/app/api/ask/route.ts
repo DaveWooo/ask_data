@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import type { AuditLogStep, DynamicChartSpec, MetadataUsedSummary, Role, ThinkMode } from '@/types/askdata';
+import type { AuditLogStep, DynamicChartSpec, FieldMeta, MetadataUsedSummary, Role, ThinkMode } from '@/types/askdata';
 import { maskRowPii, stripSensitiveDtoForRole } from '@/lib/securityGateway';
 import { loadSemanticRepository, resolveMetricForQuestion } from '@/lib/semanticLayer';
 import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsEngine';
@@ -9,6 +9,8 @@ import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
 import { resolveMemberRls } from '@/lib/memberStore';
 import { getAuthConfig, readSessionCookie, readSessionToken } from '@/lib/auth';
 import { getWorkbenchState } from '@/lib/workbenchStore';
+import { getFileDataset, listFileDatasets } from '@/lib/fileImport';
+import { queryFileDataset } from '@/lib/fileQuery';
 import type { SemanticTableInfo } from '@/lib/nl2sql';
 
 interface AskRequestBody {
@@ -23,6 +25,10 @@ interface AskRequestBody {
   agentId?: string;
   /** 可选：用户点击澄清选项后的补充方向 */
   clarifyChoice?: string;
+  /** 可选：上传的文件数据集 id（CSV / Excel 多工作表真查数） */
+  fileDatasetId?: string;
+  /** 可选：指定文件数据集内的工作表名称 */
+  sheetName?: string;
   /** 可选：服务端登记的连接 id，提供时走真实只读 SQL 执行链路 */
   connectionId?: string;
   /** 可选：服务端登记的成员 id；提供时以其数据角色与角色变量决定 RLS，覆盖客户端传入的 role */
@@ -208,7 +214,20 @@ export async function POST(req: Request) {
       synonyms
     );
 
+    // 解析上传的文件数据集（显式 fileDatasetId 优先，其次按智能体绑定数据源匹配）
+    const explicitFileDs = body.fileDatasetId ? getFileDataset(body.fileDatasetId) : undefined;
+    const agentFileDs =
+      !explicitFileDs && agent
+        ? listFileDatasets().find((d) =>
+            agent.sources.some(
+              (src) => src === d.id || src === d.fileName || src === `文件数据源 · ${d.fileName}`
+            )
+          )
+        : undefined;
+    const matchedFileDs = explicitFileDs || agentFileDs;
+
     const isVague =
+      !matchedFileDs &&
       !resolved.matchedTerm &&
       matchedDocs.length === 0 &&
       !/赢单|成交|线索|ROI|渠道|MQL|客单|周期|预测|留存|NDR|流失|跟进|停滞|毛利|首响|覆盖率|推进率|预算|商机|金额/i.test(
@@ -246,7 +265,7 @@ export async function POST(req: Request) {
     // 不再信任客户端传入的 metricOpen，避免前端篡改绕过指标开放策略。
     const metricOpen = role === 'analyst' ? true : resolved.isAuthorized;
 
-    if (!metricOpen && role !== 'analyst') {
+    if (!matchedFileDs && !metricOpen && role !== 'analyst') {
       const traceSteps: AuditLogStep[] = [
         {
           name: '前置权限拦截',
@@ -298,6 +317,191 @@ export async function POST(req: Request) {
           role
         )
       );
+    }
+
+    // 上传的文件数据集（Excel 多工作表 / CSV）：编译安全只读 SQL 并在内存中真实查询
+    if (matchedFileDs && matchedFileDs.tables.length > 0) {
+      const sheetIdx = (() => {
+        if (body.sheetName) {
+          const i = matchedFileDs.tables.findIndex((t) => t.name.toLowerCase() === body.sheetName!.toLowerCase());
+          if (i >= 0) return i;
+        }
+        const bySheet = matchedFileDs.tables.findIndex((t) => qLower.includes(t.name.toLowerCase()));
+        if (bySheet >= 0) return bySheet;
+        const byCol = matchedFileDs.tables.findIndex((t) => t.headers.some((h) => h.length >= 2 && qLower.includes(h.toLowerCase())));
+        return byCol >= 0 ? byCol : 0;
+      })();
+      const sheet = matchedFileDs.tables[sheetIdx];
+      const fileMeta =
+        wb.tableMeta[sheet.name] ||
+        wb.tableMeta[`${matchedFileDs.id}.${sheet.name}`] ||
+        matchedFileDs.schema[sheetIdx];
+      const fields = fileMeta?.fields || [];
+
+      // 拦截显式查询隐藏字段
+      const hiddenHit = fields.find(
+        (f) => f.hidden && f.name.length >= 2 && qLower.includes(f.name.toLowerCase())
+      );
+      if (hiddenHit) {
+        return NextResponse.json(
+          stripSensitiveDtoForRole(
+            {
+              blocked: true,
+              code: 'HIDDEN_COLUMN_BLOCKED',
+              latency: '0.06s',
+              summary: `安全拦截：字段「${hiddenHit.name}」已在元数据中设为隐藏，禁止 AI 检索或输出。`,
+              traceSteps: [{ name: '隐藏字段拦截', ms: '6ms', detail: `阻断访问隐藏列 ${hiddenHit.name}` }],
+            },
+            role
+          )
+        );
+      }
+
+      const visibleFields = fields.filter((f) => !f.hidden);
+      const colTypes = matchedFileDs.columns[sheetIdx] || {};
+      const isNumField = (f: FieldMeta) =>
+        /int|decimal|float|double|number/i.test(f.type) ||
+        colTypes[f.name]?.dataType === 'bigint' ||
+        colTypes[f.name]?.dataType === 'decimal';
+      const dimField =
+        visibleFields.find((f) => !isNumField(f) && f.mask === '未启用' && qLower.includes(f.name.toLowerCase())) ||
+        visibleFields.find((f) => !isNumField(f) && f.mask === '未启用' && /channel|region|stage|city|name/i.test(f.name)) ||
+        visibleFields.find((f) => !isNumField(f) && f.mask === '未启用' && !/_id$|^id$/i.test(f.name)) ||
+        visibleFields[0];
+      const numField =
+        visibleFields.find((f) => isNumField(f) && qLower.includes(f.name.toLowerCase())) ||
+        visibleFields.find((f) => isNumField(f) && /amount|cost|budget|count|rev|price/i.test(f.name)) ||
+        visibleFields.find((f) => isNumField(f));
+
+      const wantsAgg =
+        Boolean(dimField && numField) &&
+        /汇总|统计|按|对比|排行|排名|合计|平均|分布|占比|核心数据/.test(question);
+      const compiledSql = wantsAgg
+        ? `SELECT ${dimField!.name}, SUM(${numField!.name}) AS total_${numField!.name}, COUNT(*) AS row_cnt FROM ${sheet.name} GROUP BY ${dimField!.name} ORDER BY total_${numField!.name} DESC LIMIT 20`
+        : `SELECT ${visibleFields.slice(0, 8).map((f) => f.name).join(', ')} FROM ${sheet.name} LIMIT 20`;
+
+      const qRes = queryFileDataset(sheet, compiledSql);
+      if (!qRes.ok) {
+        return NextResponse.json(
+          stripSensitiveDtoForRole(
+            {
+              blocked: true,
+              code: qRes.code || 'FILE_QUERY_FAILED',
+              latency: `${Math.max(10, qRes.latencyMs)}ms`,
+              summary: qRes.error || '文件查询失败',
+              traceSteps: [{ name: '文件只读 SQL 执行失败', ms: `${qRes.latencyMs}ms`, detail: qRes.error || '' }],
+            },
+            role
+          )
+        );
+      }
+
+      const maskRules: Record<string, FieldMeta['mask']> = {};
+      for (const f of fields) maskRules[f.name] = f.mask;
+      const maskedRecords = qRes.rows.map((row) => {
+        const strMap: Record<string, string> = {};
+        for (const [k, v] of Object.entries(row)) strMap[k] = v == null ? '' : String(v);
+        const masked = maskRowPii(strMap, maskRules);
+        const out: Record<string, string | number | null> = {};
+        for (const col of qRes.columns) {
+          const orig = row[col];
+          out[col] =
+            typeof orig === 'number' && (!maskRules[col] || maskRules[col] === '未启用')
+              ? orig
+              : masked[col] ?? '';
+        }
+        return out;
+      });
+      const resultCols = qRes.columns;
+      const maskedMatrix = maskedRecords.map((rec) => resultCols.map((c) => rec[c] ?? ''));
+
+      let fileChartSpec: DynamicChartSpec | null = null;
+      if (agent?.capabilities.chart !== false && maskedMatrix.length > 0 && resultCols.length >= 2) {
+        const xKey = resultCols[0];
+        const yCol =
+          resultCols.slice(1).find((c) => maskedRecords.some((r) => typeof r[c] === 'number')) || resultCols[1];
+        const kind: DynamicChartSpec['kind'] =
+          /占比|构成|比例|分布/.test(question) && maskedMatrix.length <= 8
+            ? 'pie'
+            : /月|周|日|趋势/.test(question)
+            ? 'line'
+            : 'bar';
+        fileChartSpec = {
+          kind,
+          title: `${sheet.name} (${xKey} × ${yCol})`,
+          xKey,
+          yKeys: [{ key: yCol, label: yCol }],
+        };
+      }
+
+      const valueMatches: string[] = [];
+      for (const f of fields) {
+        if (!f.aiIndex || f.hidden || !Array.isArray(f.sampleValues)) continue;
+        for (const sv of f.sampleValues) {
+          if (sv.length >= 2 && qLower.includes(sv.toLowerCase())) valueMatches.push(`${f.name}='${sv}'`);
+        }
+      }
+      const fileMetadataUsed: MetadataUsedSummary = {
+        tables: [sheet.name],
+        columns: visibleFields.map((f) => f.name).slice(0, 8),
+        docs: matchedDocs,
+        valueMatches,
+        trainingHits: 0,
+        skillUsed: activeSkill,
+      };
+      const previewText = maskedRecords
+        .slice(0, 3)
+        .map((r) =>
+          resultCols
+            .slice(0, 3)
+            .map((c) => `${c}: ${r[c] ?? ''}`)
+            .join(' / ')
+        )
+        .join('；');
+      const fileSummary =
+        maskedMatrix.length === 0
+          ? `已查询上传数据集「${matchedFileDs.fileName}」工作表「${sheet.name}」，当前条件下返回 0 行。`
+          : `已对上传数据集「${matchedFileDs.fileName}」工作表「${sheet.name}」执行只读 SQL 查询，返回 ${maskedMatrix.length} 行脱敏结果。关键数据：${previewText}。`;
+
+      const filePayload: Record<string, unknown> = {
+        blocked: false,
+        latency: `${((qRes.latencyMs + 12) / 1000).toFixed(2)}s`,
+        summary: fileSummary,
+        traceSteps: [
+          {
+            name: '读取文件工作表元数据',
+            ms: '14ms',
+            detail: `工作表 ${sheet.name} · 非隐藏列 ${visibleFields.length} 个 · 文档 ${matchedDocs.length} 篇`,
+          },
+          {
+            name: '内存只读 SQL 与脱敏执行',
+            ms: `${Math.max(1, qRes.latencyMs)}ms`,
+            detail: role === 'analyst' ? `执行成功，返回 ${maskedMatrix.length} 行` : `已按字段规则脱敏并剥离 SQL，返回 ${maskedMatrix.length} 行`,
+          },
+          {
+            name: '动态图表生成',
+            ms: '8ms',
+            detail: fileChartSpec ? `已生成 ${fileChartSpec.kind} 图表` : '已关闭或无数值列',
+          },
+        ],
+        matchedMetricCode: metricCode,
+        matchedMetricName: sheet.name,
+        resultNote: `来源：上传文件「${matchedFileDs.fileName}」/ 工作表「${sheet.name}」（PII 已脱敏）`,
+        data: { columns: resultCols, rows: maskedMatrix, rowCount: maskedMatrix.length },
+        rowCount: maskedMatrix.length,
+        columns: resultCols,
+        metadataUsed: fileMetadataUsed,
+        chartSpec: fileChartSpec,
+        sql: compiledSql,
+        sourceTable: sheet.name,
+        debugMeta: {
+          datasetId: matchedFileDs.id,
+          sheetName: sheet.name,
+          hiddenSkipped: fields.filter((f) => f.hidden).map((f) => f.name),
+          privacyMode: 'metadata_only',
+        },
+      };
+      return NextResponse.json(stripSensitiveDtoForRole(filePayload, role));
     }
 
     let summary = buildDeterministicSummary(metricCode, metricName, role);

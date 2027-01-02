@@ -65,6 +65,26 @@ export default function NewDataSourceWizardPage() {
   const [fileTables, setFileTables] = useState<Array<{ name: string; rowCount: number; columns: number }>>([]);
   const [filePii, setFilePii] = useState<string[]>([]);
   const [filePreview, setFilePreview] = useState<Array<{ name: string; headers: string[]; rows: string[][] }>>([]);
+  const [tableSchemaFilter, setTableSchemaFilter] = useState('ALL');
+  const [tableSearchKw, setTableSearchKw] = useState('');
+  const schemaOptions = Array.from(
+    new Set(
+      discoveredTables
+        .map((t) => {
+          const parts = t.split('.');
+          return parts.length >= 2 ? parts.slice(0, -1).join('.') : 'default';
+        })
+        .filter(Boolean)
+    )
+  );
+  const filteredTables = discoveredTables.filter((t) => {
+    const parts = t.split('.');
+    const sch = parts.length >= 2 ? parts.slice(0, -1).join('.') : 'default';
+    if (tableSchemaFilter !== 'ALL' && sch !== tableSchemaFilter) return false;
+    const kw = tableSearchKw.trim().toLowerCase();
+    if (kw && !t.toLowerCase().includes(kw)) return false;
+    return true;
+  });
 
   const handleSelectType = (item: ConnectorCatalogItem) => {
     if (!item.supported) {
@@ -584,9 +604,9 @@ export default function NewDataSourceWizardPage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setCheckedTables(discoveredTables)}
+                onClick={() => setCheckedTables(Array.from(new Set([...checkedTables, ...filteredTables])))}
               >
-                全选
+                全选当前筛选
               </button>
               <button type="button" className="btn btn-sm" onClick={() => setCheckedTables([])}>
                 清空
@@ -601,8 +621,28 @@ export default function NewDataSourceWizardPage() {
             </div>
           </div>
 
+          <div className="grid-2">
+            <select
+              className="select"
+              value={tableSchemaFilter}
+              onChange={(e) => setTableSchemaFilter(e.target.value)}
+              aria-label="按 Schema 筛选"
+            >
+              <option value="ALL">全部 Schema（{discoveredTables.length}）</option>
+              {schemaOptions.map((sch) => (
+                <option key={sch} value={sch}>{sch}</option>
+              ))}
+            </select>
+            <input
+              className="input"
+              value={tableSearchKw}
+              onChange={(e) => setTableSearchKw(e.target.value)}
+              placeholder="按表名关键字筛选..."
+            />
+          </div>
+
           <div className="stack-sm" style={{ maxHeight: 260, overflowY: 'auto' }}>
-            {discoveredTables.map((tbl) => {
+            {filteredTables.map((tbl) => {
               const checked = checkedTables.includes(tbl);
               return (
                 <label

@@ -64,5 +64,8 @@ export function getBreadcrumbSegments(pathname: string): BreadcrumbSegment[] {
   if (pathname.startsWith('/settings/policies/')) {
     return [{ label: '策略', href: '/settings/policies' }, { label: '行级变量与脱敏规则' }];
   }
+  if (pathname.startsWith('/share/')) {
+    return [{ label: 'AskData CRM', href: '/' }, { label: '公开只读分享' }];
+  }
   return [{ label: 'AskData CRM', href: '/' }];
 }

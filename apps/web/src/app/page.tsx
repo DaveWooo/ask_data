@@ -29,6 +29,9 @@ export default function WelcomePage() {
   const [slashOpen, setSlashOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [asMember, setAsMember] = useState('');
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(state.agents[0]?.id || 'a_funnel');
+  const activeAgent = state.agents.find((a) => a.id === selectedAgentId) || state.agents[0];
+  const chatSkills = useMemo(() => state.skills.filter((sk) => sk.scope !== 'dashboard'), [state.skills]);
 
   const openMetrics = useMemo(
     () => getOpenMetricsForRole(state.metrics, state.role),
@@ -54,7 +57,7 @@ export default function WelcomePage() {
     setSlashOpen(false);
     try {
       // 会话已绑定成员时不再传客户端 memberId（服务端以会话为准）
-      const chatId = await createChat(q, selectedSkill, sessionMemberId ? null : asMember || null);
+      const chatId = await createChat(q, selectedSkill, sessionMemberId ? null : asMember || null, activeAgent?.id || null);
       router.push(`/chat/${chatId}`);
     } finally {
       setSubmitting(false);
@@ -239,10 +242,23 @@ export default function WelcomePage() {
                 {state.role === 'analyst' ? <IconSparkles size={12} /> : <IconLock size={12} />}
                 {activeMeta.varHint}
               </span>
-              <Link href="/agents/a_funnel" className="badge badge-primary" style={{ gap: 5 }}>
-                <PersonaAvatar variant="funnel" size={16} />
-                CRM 漏斗分析专家
-              </Link>
+              <select
+                className="select"
+                style={{ fontSize: 12, padding: '2px 8px' }}
+                value={activeAgent?.id || ''}
+                onChange={(e) => setSelectedAgentId(e.target.value)}
+                aria-label="选择问数智能体"
+              >
+                {state.agents.map((ag) => (
+                  <option key={ag.id} value={ag.id}>{ag.name}</option>
+                ))}
+              </select>
+              {activeAgent && (
+                <Link href={`/agents/${activeAgent.id}`} className="badge badge-primary" style={{ gap: 5 }}>
+                  <PersonaAvatar variant={activeAgent.avatar} size={16} />
+                  配置
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -266,7 +282,11 @@ export default function WelcomePage() {
               className="menu-item"
               onClick={() => {
                 setPlusOpen(false);
-                openModal({ type: 'import_excel' });
+                if (activeAgent?.capabilities.python === false) {
+                  showToast('当前智能体已关闭 Python 沙箱能力，暂不支持导入 Excel 分析');
+                  return;
+                }
+                openModal({ type: 'import_excel', data: activeAgent ? { agentId: activeAgent.id } : undefined });
               }}
             >
               <IconDoc size={15} />
@@ -296,7 +316,7 @@ export default function WelcomePage() {
             <div style={{ padding: '4px 10px 6px', fontSize: 12, fontWeight: 600, color: 'var(--fg-muted)' }}>
               选择分析技能（11 项 CRM 预置）
             </div>
-            {state.skills.map((sk) => (
+            {chatSkills.map((sk) => (
               <button
                 key={sk.id}
                 type="button"
@@ -311,6 +331,7 @@ export default function WelcomePage() {
                 <span style={{ fontWeight: 600, color: 'var(--fg)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <IconWand size={13} />
                   {sk.name}
+                  {activeAgent?.skills.includes(sk.id) && <span className="badge badge-primary" style={{ fontSize: 10 }}>已挂载</span>}
                 </span>
                 <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{sk.desc}</span>
               </button>
@@ -407,7 +428,13 @@ export default function WelcomePage() {
           type="button"
           className="card card-interactive"
           style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'left' }}
-          onClick={() => openModal({ type: 'import_excel' })}
+          onClick={() => {
+            if (activeAgent?.capabilities.python === false) {
+              showToast('当前智能体已关闭 Python 沙箱能力，暂不支持导入 Excel 分析');
+              return;
+            }
+            openModal({ type: 'import_excel', data: activeAgent ? { agentId: activeAgent.id } : undefined });
+          }}
         >
           <div className="empty-icon-box" style={{ width: 34, height: 34, borderRadius: 8 }}>
             <IconDoc size={17} />

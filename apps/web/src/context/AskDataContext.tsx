@@ -14,6 +14,7 @@ import type {
   Role,
   ShareScope,
   SkillItem,
+  SkillScope,
   SqlDialect,
   ThinkMode,
 } from '@/types/askdata';
@@ -34,7 +35,7 @@ interface AskDataContextValue {
   resetDemo: () => void;
   setThinkMode: (mode: ThinkMode) => void;
   setSelectedDialect: (d: SqlDialect) => void;
-  createChat: (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null) => Promise<string>;
+  createChat: (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null, fileDatasetId?: string | null, clarifyChoice?: string | null) => Promise<string>;
   refreshMetaState: () => Promise<void>;
   rateChat: (chatId: string, val: 'up' | 'down', comment?: string) => void;
   saveChatToTable: (chatId: string) => string | null;
@@ -60,11 +61,12 @@ interface AskDataContextValue {
   toggleFeedbackStatus: (id: string) => void;
   updateSkillPrompt: (id: string, prompt: string) => void;
   updateSkillMeta: (id: string, patch: Partial<Pick<SkillItem, 'name' | 'desc' | 'prompt' | 'scope' | 'tag'>>) => void;
-  createSkill: (name: string, desc: string) => string;
+  createSkill: (name: string, desc: string, scope?: SkillScope) => string;
   toggleAutomation: (id: string) => void;
   createAutomation: (name: string, cron: string, kind: 'schedule' | 'monitor') => string;
   toggleFieldAiIndex: (tableName: string, idx: number) => void;
   setFieldMask: (tableName: string, idx: number, mask: FieldMeta['mask']) => void;
+  updateFieldSemType: (tableName: string, idx: number, semType: string) => void;
   updateFieldRemark: (tableName: string, idx: number, remark: string) => void;
   updateTableRemark: (tableName: string, remark: string) => void;
   toggleFieldHidden: (tableName: string, idx: number) => void;
@@ -87,6 +89,7 @@ interface AskDataContextValue {
   syncSemanticYaml: () => Promise<void>;
   exportSemanticYaml: () => Promise<void>;
   importCsvAnalysis: (fileName: string, csvText: string) => Promise<string | null>;
+  importExcelDataset: (input: File | { fileName: string; content: string; format?: 'csv' | 'tsv' | 'xlsx' }, agentId?: string) => Promise<string | null>;
   addDataSource: (item: { name: string; type: SqlDialect; tables: number; desc: string; protection?: string }) => string;
   /** 将服务端同步到的表结构写入语义元数据（覆盖同名表） */
   importTableMeta: (tables: Record<string, import('@/types/askdata').TableMeta>) => void;
@@ -157,6 +160,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
           ...(Array.isArray(s.docs) ? { docs: s.docs } : {}),
           ...(Array.isArray(s.auditLogs) ? { auditLogs: s.auditLogs } : {}),
           ...(Array.isArray(s.feedbacks) ? { feedbacks: s.feedbacks } : {}),
+          ...(s.publicShareLinks ? { publicShareLinks: s.publicShareLinks } : {}),
         }));
       }
     } catch {
@@ -189,6 +193,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
           docs: state.docs,
           auditLogs: state.auditLogs,
           feedbacks: state.feedbacks,
+          publicShareLinks: state.publicShareLinks,
+          sharedChats: Object.fromEntries(
+            state.chats.filter((c) => state.publicShareLinks[c.id]).map((c) => [c.id, c])
+          ),
         }),
       }).catch(() => {});
     }, 250);
@@ -203,6 +211,8 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     state.docs,
     state.auditLogs,
     state.feedbacks,
+    state.publicShareLinks,
+    state.chats,
   ]);
 
   useEffect(() => {
@@ -275,7 +285,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const setSelectedDialect = useCallback((selectedDialect: SqlDialect) => setState((p) => ({ ...p, selectedDialect })), []);
 
   const createChat = useCallback(
-    async (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null): Promise<string> => {
+    async (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null, fileDatasetId?: string | null, clarifyChoice?: string | null): Promise<string> => {
       const q = question.trim() || '华东大区上月商机赢单率环比变化如何？';
       const id = `c_${Date.now()}`;
       const matchedMetric = state.metrics.find((m) =>
@@ -350,6 +360,9 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             metricOpen: true,
             skill: skill || null,
             ...(agentId ? { agentId } : {}),
+        ...(fileDatasetId ? { fileDatasetId } : {}),
+            ...(fileDatasetId ? { fileDatasetId } : {}),
+            ...(clarifyChoice ? { clarifyChoice } : {}),
             // 指定成员身份提问时，由其数据角色与角色变量决定 RLS（服务端权威）
             ...(memberId ? { memberId } : {}),
             ...(liveConnectionId && liveTables.length > 0
@@ -874,11 +887,13 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createSkill = useCallback(
-    (name: string, desc: string): string => {
+    (name: string, desc: string, scope: SkillScope = 'both'): string => {
       const id = `sk_${Date.now()}`;
+      const tag = scope === 'chat' ? '仅对话' : scope === 'dashboard' ? '仅看板' : '对话和看板';
+      const prompt = `## 用途\n${desc}\n## 步骤\n1. 读取当前权限范围内已治理的元数据表与非隐藏字段。\n2. 按核心维度执行聚合统计与环比对比。\n3. 定位显著波动维度并输出解释。\n## 口径\n- 剔除测试记录与空值异常。\n## 输出\n先给出核心结论，再展示图表与明细表。`;
       setState((prev) => ({
         ...prev,
-        skills: [{ id, name, tag: '对话和看板', updated: '刚刚', desc, prompt: '在此编写分析步骤与 Python 沙箱算子调用指令。' }, ...prev.skills],
+        skills: [{ id, name, tag, scope, updated: '刚刚', desc, prompt }, ...prev.skills],
       }));
       showToast(`已创建技能「${name}」`);
       return id;
@@ -922,6 +937,23 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     },
     [showToast]
   );
+
+  const updateFieldSemType = useCallback((tableName: string, idx: number, semType: string) => {
+    setState((prev) => {
+      const tbl = prev.tableMeta[tableName];
+      if (!tbl) return prev;
+      return {
+        ...prev,
+        tableMeta: {
+          ...prev.tableMeta,
+          [tableName]: {
+            ...tbl,
+            fields: tbl.fields.map((f, i) => (i === idx ? { ...f, semType } : f)),
+          },
+        },
+      };
+    });
+  }, []);
 
   const toggleFieldAiIndex = useCallback(
     (tableName: string, idx: number) => {
@@ -1482,6 +1514,86 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const importExcelDataset = useCallback(
+    async (
+      input: File | { fileName: string; content: string; format?: 'csv' | 'tsv' | 'xlsx' },
+      agentId?: string
+    ): Promise<string | null> => {
+      try {
+        let res: Response;
+        if (input instanceof File) {
+          const form = new FormData();
+          form.append('file', input);
+          res = await fetch('/api/files', { method: 'POST', body: form });
+        } else {
+          res = await fetch('/api/files', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(input),
+          });
+        }
+        const json = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          dataset?: {
+            id: string;
+            fileName: string;
+            rowCount: number;
+            tables: Array<{ name: string; rowCount: number; columns: number }>;
+            piiColumns: string[];
+            schema: import('@/types/askdata').TableMeta[];
+          };
+        };
+        if (!res.ok || !json.ok || !json.dataset) {
+          showToast(json.error || '文件解析导入失败');
+          return null;
+        }
+        const d = json.dataset;
+        const newMetas: Record<string, import('@/types/askdata').TableMeta> = {};
+        d.tables.forEach((t, idx) => {
+          if (d.schema[idx]) newMetas[t.name] = { ...d.schema[idx], dsId: d.id };
+        });
+        const dsName = `文件数据源 · ${d.fileName}`;
+        setState((prev) => ({
+          ...prev,
+          dataSources: [
+            {
+              id: d.id,
+              name: dsName,
+              type: 'mysql',
+              status: 'connected',
+              protection: `文件数据集 · 自动 PII 脱敏 (${d.piiColumns.length} 列)`,
+              tables: d.tables.length,
+              desc: `已解析 ${d.tables.length} 个工作表（共 ${d.rowCount} 行），支持自然语言只读 SQL 查询`,
+            },
+            ...prev.dataSources.filter((x) => x.id !== d.id),
+          ],
+          tableMeta: { ...prev.tableMeta, ...newMetas },
+          agents: agentId
+            ? prev.agents.map((a) =>
+                a.id === agentId && !a.sources.includes(d.id) && !a.sources.includes(dsName)
+                  ? { ...a, sources: [...a.sources, d.id] }
+                  : a
+              )
+            : prev.agents,
+        }));
+        showToast(`已导入「${d.fileName}」共 ${d.tables.length} 个工作表，正在发起分析`);
+        const firstSheet = d.tables[0]?.name || '';
+        return await createChat(
+          `请汇总分析 ${firstSheet} 的核心数据与前几行脱敏明细`,
+          null,
+          null,
+          agentId || null,
+          d.id
+        );
+      } catch {
+        showToast('无法调用文件导入接口');
+        return null;
+      }
+    },
+    [createChat, showToast]
+  );
+
   const registerConnection = useCallback((connId: string, dsId: string) => {
     setState((prev) => ({
       ...prev,
@@ -1540,6 +1652,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         createAutomation,
         toggleFieldAiIndex,
         setFieldMask,
+        updateFieldSemType,
         updateFieldRemark,
         updateTableRemark,
         toggleFieldHidden,
@@ -1562,6 +1675,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         syncSemanticYaml,
         exportSemanticYaml,
         importCsvAnalysis,
+        importExcelDataset,
         addDataSource,
         importTableMeta,
         importFileMeta,

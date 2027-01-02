@@ -5,6 +5,7 @@ import type {
   AgentItem,
   AuditLogItem,
   BusinessDoc,
+  ChatTurn,
   DataSourceItem,
   FeedbackItem,
   FieldMeta,
@@ -26,6 +27,8 @@ export interface WorkbenchState {
   docs: BusinessDoc[];
   auditLogs: AuditLogItem[];
   feedbacks: FeedbackItem[];
+  publicShareLinks?: Record<string, boolean>;
+  sharedChats?: Record<string, ChatTurn>;
 }
 
 interface WorkbenchStoreHolder {
@@ -45,6 +48,8 @@ function cloneSeedWorkbench(): WorkbenchState {
     docs: structuredClone(INITIAL_STATE.docs),
     auditLogs: structuredClone(INITIAL_STATE.auditLogs),
     feedbacks: structuredClone(INITIAL_STATE.feedbacks),
+    publicShareLinks: structuredClone(INITIAL_STATE.publicShareLinks || {}),
+    sharedChats: {},
   };
 }
 
@@ -70,6 +75,14 @@ function hydrateFromDisk(): WorkbenchStoreHolder {
         docs: Array.isArray(wbDisk.state.docs) ? wbDisk.state.docs : seedState.docs,
         auditLogs: Array.isArray(wbDisk.state.auditLogs) ? wbDisk.state.auditLogs : seedState.auditLogs,
         feedbacks: Array.isArray(wbDisk.state.feedbacks) ? wbDisk.state.feedbacks : seedState.feedbacks,
+        publicShareLinks:
+          wbDisk.state.publicShareLinks && typeof wbDisk.state.publicShareLinks === 'object'
+            ? wbDisk.state.publicShareLinks
+            : seedState.publicShareLinks,
+        sharedChats:
+          wbDisk.state.sharedChats && typeof wbDisk.state.sharedChats === 'object'
+            ? wbDisk.state.sharedChats
+            : {},
       }
     : seedState;
   const collections = Array.isArray(colDisk?.collections) && colDisk.collections.length > 0 ? colDisk.collections : seedCollections;
@@ -115,6 +128,14 @@ export function patchWorkbenchState(patch: Partial<WorkbenchState>): WorkbenchSt
     docs: Array.isArray(patch.docs) ? patch.docs : holder.state.docs,
     auditLogs: Array.isArray(patch.auditLogs) ? patch.auditLogs : holder.state.auditLogs,
     feedbacks: Array.isArray(patch.feedbacks) ? patch.feedbacks : holder.state.feedbacks,
+    publicShareLinks:
+      patch.publicShareLinks && typeof patch.publicShareLinks === 'object'
+        ? patch.publicShareLinks
+        : holder.state.publicShareLinks,
+    sharedChats:
+      patch.sharedChats && typeof patch.sharedChats === 'object'
+        ? patch.sharedChats
+        : holder.state.sharedChats,
   };
   holder.state = next;
   persistWorkbench();

@@ -40,16 +40,16 @@ function ensureDir(dir: string): boolean {
 /** 读取 JSON 文件；不存在或损坏时返回 null（损坏时会把坏文件重命名备份） */
 export function readJsonFile<T>(opts: PersistFileOptions): T | null {
   const dir = opts.dataDir || resolveDataDir();
-  const file = path.join(dir, opts.fileName);
+  const file = path.join(/*turbopackIgnore: true*/ dir, opts.fileName);
   try {
-    if (!fs.existsSync(file)) return null;
-    const raw = fs.readFileSync(file, 'utf8');
+    if (!fs.existsSync(/*turbopackIgnore: true*/ file)) return null;
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf8');
     const parsed = JSON.parse(raw) as T;
     return parsed;
   } catch {
     try {
-      if (fs.existsSync(file)) {
-        fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
+        fs.renameSync(/*turbopackIgnore: true*/ file, `${file}.corrupt-${Date.now()}`);
       }
     } catch {
       // ignore backup failure
@@ -62,20 +62,20 @@ export function readJsonFile<T>(opts: PersistFileOptions): T | null {
 export function writeJsonFile(opts: PersistFileOptions, data: unknown): boolean {
   const dir = opts.dataDir || resolveDataDir();
   if (!ensureDir(dir)) return false;
-  const file = path.join(dir, opts.fileName);
+  const file = path.join(/*turbopackIgnore: true*/ dir, opts.fileName);
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, file);
+    fs.writeFileSync(/*turbopackIgnore: true*/ tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(/*turbopackIgnore: true*/ tmp, /*turbopackIgnore: true*/ file);
     try {
-      fs.chmodSync(file, 0o600);
+      fs.chmodSync(/*turbopackIgnore: true*/ file, 0o600);
     } catch {
       // best effort
     }
     return true;
   } catch {
     try {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+      if (fs.existsSync(/*turbopackIgnore: true*/ tmp)) fs.rmSync(/*turbopackIgnore: true*/ tmp, { force: true });
     } catch {
       // ignore cleanup failure
     }
@@ -85,9 +85,9 @@ export function writeJsonFile(opts: PersistFileOptions, data: unknown): boolean 
 
 export function deleteJsonFile(opts: PersistFileOptions): void {
   const dir = opts.dataDir || resolveDataDir();
-  const file = path.join(dir, opts.fileName);
+  const file = path.join(/*turbopackIgnore: true*/ dir, opts.fileName);
   try {
-    if (fs.existsSync(file)) fs.rmSync(file, { force: true });
+    if (fs.existsSync(/*turbopackIgnore: true*/ file)) fs.rmSync(/*turbopackIgnore: true*/ file, { force: true });
   } catch {
     // ignore
   }

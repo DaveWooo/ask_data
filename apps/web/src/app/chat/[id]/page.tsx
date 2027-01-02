@@ -151,7 +151,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
     const q = followUp.trim();
     if (!q) return;
     setFollowUp('');
-    const nextId = await createChat(q, null);
+    const nextId = await createChat(q, null, null, chat.agentId || null, chat.fileDatasetId || null);
     router.push(`/chat/${nextId}`);
   };
 
@@ -238,6 +238,35 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
       ) : (
         <div className="card stack-md" style={{ padding: 20 }}>
           <div style={{ fontSize: 13, lineHeight: 1.65 }}>{chat.summary}</div>
+          {chat.assumptionNote && (
+            <div className="callout callout-warning" style={{ fontSize: 12 }}>
+              {chat.assumptionNote}
+            </div>
+          )}
+          {Array.isArray(chat.clarifyOptions) && chat.clarifyOptions.length > 0 && (
+            <div className="row-wrap" style={{ gap: 8 }}>
+              {chat.clarifyOptions.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  className="chip-btn"
+                  onClick={async () => {
+                    const nextId = await createChat(
+                      chat.question,
+                      chat.skillUsed || null,
+                      null,
+                      chat.agentId || null,
+                      chat.fileDatasetId || null,
+                      opt
+                    );
+                    router.push(`/chat/${nextId}`);
+                  }}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          )}
           {chat.metadataUsed && (
             <div className="row-wrap" style={{ gap: 6, fontSize: 11, color: 'var(--fg-muted)' }}>
               <span className="badge">元数据表：{chat.metadataUsed.tables.join('、') || '默认宽表'}</span>

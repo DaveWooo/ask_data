@@ -54,8 +54,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       .catch(() => setAuthRequired(false));
   }, []);
 
-  // 登录页独立渲染（不含侧栏与顶部栏）
-  const isLoginPage = pathname === '/login';
+  // 登录页与公开只读分享页独立渲染（不含侧栏与顶部栏）
+  const isStandalonePage = pathname === '/login' || pathname.startsWith('/share/');
 
   const isSettingsMode = pathname.startsWith('/settings');
   const isAnalyst = state.role === 'analyst';
@@ -82,8 +82,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const meta = ROLE_META[state.role];
 
-  // 登录页不渲染应用外壳，仅显示登录表单
-  if (isLoginPage) {
+  // 登录页与公开分享页不渲染应用外壳
+  if (isStandalonePage) {
     return <div className="login-shell">{children}</div>;
   }
 

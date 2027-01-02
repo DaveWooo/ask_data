@@ -705,6 +705,34 @@ export async function syncSchemaAndLineage(
         relation: 'fk' as const,
         via: String(r.col || ''),
       }));
+      // 视图定义血缘采集（sys.views + sys.sql_modules，无权读取时静默跳过）
+      try {
+        const vwRes = await pool
+          .request()
+          .query(
+            'SELECT TOP 100 s.name AS sch, v.name AS vw, m.definition AS defn FROM sys.views v JOIN sys.schemas s ON s.schema_id = v.schema_id JOIN sys.sql_modules m ON m.object_id = v.object_id'
+          );
+        const prefix = dbName || 'crm_dw';
+        for (const r of (vwRes.recordset || []) as Array<Record<string, unknown>>) {
+          const vSch = String(r.sch || 'dbo');
+          const vName = String(r.vw || '');
+          const defn = String(r.defn || '');
+          if (!vName || !defn) continue;
+          const viewFull = `${prefix}.${vSch}.${vName}`;
+          for (const dep of extractViewDependencies(defn)) {
+            const depFull = dep.includes('.')
+              ? dep.split('.').length >= 3
+                ? dep
+                : `${prefix}.${dep}`
+              : `${prefix}.${vSch}.${dep}`;
+            if (depFull.toLowerCase() !== viewFull.toLowerCase()) {
+              edges.push({ from: depFull, to: viewFull, relation: 'view' });
+            }
+          }
+        }
+      } catch {
+        // VIEW DEFINITION permission may not be granted on read-only accounts
+      }
       return {
         ok: true,
         engine: 'mssql',
@@ -713,7 +741,7 @@ export async function syncSchemaAndLineage(
         tables,
         nodes,
         edges,
-        message: `已从 SQL Server 实时同步 ${tables.length} 张表结构与 ${edges.length} 条外键血缘关系`,
+        message: `已从 SQL Server 实时同步 ${tables.length} 张表结构与 ${edges.length} 条外键/视图血缘关系`,
       };
     } finally {
       await pool.close().catch(() => {});
@@ -1067,4 +1095,39 @@ export async function profileTableColumns(
     latencyMs: Date.now() - start,
     message: `数据画像完成：采样 ${rawRows.length} 行，统计 ${columns.length} 个字段`,
   };
+}
+
+/**
+ * 从视图定义 SQL 中解析上游依赖表名（去注释、剔除 CTE 别名与关键字）。
+ */
+export function extractViewDependencies(viewSql: string): string[] {
+  if (!viewSql || !viewSql.trim()) return [];
+  const stripped = viewSql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\r\n]*/g, ' ');
+
+  const ctes = new Set<string>();
+  const cteRe = /(?:\bWITH\b|,)\s*([`[\]\w]+)\s+AS\s*\(/gi;
+  let cm: RegExpExecArray | null;
+  while ((cm = cteRe.exec(stripped)) !== null) {
+    const cteName = cm[1].replace(/[`[\]"]/g, '').trim().toLowerCase();
+    if (cteName) ctes.add(cteName);
+  }
+
+  const ignored = new Set(['select', 'values', 'unnest', 'openjson', 'dual', 'lateral']);
+  const deps = new Set<string>();
+  const refRe = /\b(?:FROM|JOIN)\s+([`[\]"\w.]+)/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = refRe.exec(stripped)) !== null) {
+    const raw = rm[1].replace(/[`[\]"]/g, '').replace(/[;,)]+$/g, '').trim();
+    if (!raw || raw.startsWith('(')) continue;
+    const lower = raw.toLowerCase();
+    if (ignored.has(lower) || ctes.has(lower)) continue;
+    const leaf = lower.split('.').pop() || lower;
+    if (ignored.has(leaf) || ctes.has(leaf)) continue;
+    const parts = raw.split('.').filter(Boolean);
+    const normalized = parts.length >= 2 ? `${parts[parts.length - 2]}.${parts[parts.length - 1]}` : raw;
+    deps.add(normalized);
+  }
+  return Array.from(deps);
 }

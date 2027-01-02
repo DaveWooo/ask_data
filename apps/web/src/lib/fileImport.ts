@@ -359,3 +359,24 @@ export function parseDelimitedFile(text: string, fileName: string): ParsedTable 
     truncated,
   };
 }
+
+/** 生成内置双工作表 CRM 示例 .xlsx（含脱敏测试列），供前端一键体验 */
+export async function buildSampleWorkbookBase64(): Promise<string> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+  const oppSheet = XLSX.utils.json_to_sheet([
+    { opp_id: 'EX-001', region_code: 'CN_EAST', channel_name: '行业峰会', amount_cny: 128000, is_won: 1, contact_phone: '13812345678' },
+    { opp_id: 'EX-002', region_code: 'CN_EAST', channel_name: '信息流投放', amount_cny: 64000, is_won: 0, contact_phone: '13987654321' },
+    { opp_id: 'EX-003', region_code: 'CN_SOUTH', channel_name: '老客转介绍', amount_cny: 210000, is_won: 1, contact_phone: '13711223344' },
+    { opp_id: 'EX-004', region_code: 'CN_NORTH', channel_name: '官网自然流量', amount_cny: 95000, is_won: 0, contact_phone: '13655667788' },
+  ]);
+  const channelSheet = XLSX.utils.json_to_sheet([
+    { channel_name: '行业峰会', monthly_budget: 80000, lead_count: 68, contact_email: 'mkt_summit@example.cn' },
+    { channel_name: '老客转介绍', monthly_budget: 20000, lead_count: 54, contact_email: 'mkt_ref@example.cn' },
+    { channel_name: '信息流投放', monthly_budget: 150000, lead_count: 342, contact_email: 'mkt_feed@example.cn' },
+  ]);
+  XLSX.utils.book_append_sheet(wb, oppSheet, 'opp_sample');
+  XLSX.utils.book_append_sheet(wb, channelSheet, 'channel_budget');
+  const out = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  return Buffer.from(out).toString('base64');
+}

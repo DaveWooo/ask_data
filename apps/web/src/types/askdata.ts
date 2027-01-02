@@ -357,6 +357,7 @@ export interface ChatTurn {
   resultNote?: string;
   rowCount?: number;
   agentId?: string;
+  fileDatasetId?: string;
   chartSpec?: DynamicChartSpec | null;
   metadataUsed?: MetadataUsedSummary;
   clarifyOptions?: string[];

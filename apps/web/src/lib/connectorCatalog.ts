@@ -692,3 +692,12 @@ export function tableMetasFromSchema(
   }
   return out;
 }
+
+export const ASKTABLE_SEMANTIC_TYPES: Array<{ group: string; options: string[] }> = [
+  { group: '关系', options: ['主键', '外键', '关联ID'] },
+  { group: '数值', options: ['货币', '百分比', '计数', '时长', '评分', '数值'] },
+  { group: '地理', options: ['大区', '国家', '省份', '城市', '地理'] },
+  { group: '文本', options: ['枚举标签', '枚举文本', '名称', '短文本', '长文本备注', '文本'] },
+  { group: '时间', options: ['日期', '时间戳', '月份', '年度'] },
+  { group: '实体', options: ['客户', '商机', '线索', '渠道', '销售人员', '手机号', '邮箱', '实体'] },
+];

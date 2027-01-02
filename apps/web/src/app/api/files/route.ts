@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   MAX_FILE_BYTES,
+  buildSampleWorkbookBase64,
   createFileDataset,
   deleteFileDataset,
   listFileDatasets,
@@ -11,11 +12,22 @@ import {
 
 /**
  * 文件数据源接口（对齐 AskTable「上传文件 / Excel / CSV」）
- * GET    /api/files                  列出已导入的文件数据集（含表、行数、PII 列）
+ * GET    /api/files                  列出已导入的文件数据集（含表、行数、PII 列）；?sample=xlsx 返回双工作表示例
  * POST   /api/files                  导入 CSV / TSV / Excel（multipart：file）或 JSON：{ fileName, content(Base64或文本) }
  * DELETE /api/files?id=              删除文件数据集
  */
-export async function GET() {
+export async function GET(req?: Request) {
+  if (req) {
+    const url = new URL(req.url);
+    if (url.searchParams.get('sample') === 'xlsx') {
+      return NextResponse.json({
+        ok: true,
+        fileName: 'crm_multi_sheet_sample.xlsx',
+        format: 'xlsx',
+        content: await buildSampleWorkbookBase64(),
+      });
+    }
+  }
   const datasets = listFileDatasets().map((d) => ({
     id: d.id,
     fileName: d.fileName,

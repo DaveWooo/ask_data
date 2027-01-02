@@ -9,7 +9,11 @@ import { SESSION_COOKIE, getAuthConfig, verifySessionToken } from '@/lib/auth';
 const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/logout', '/api/auth/status'];
 
 function isPublic(pathname: string): boolean {
-  return PUBLIC_PATHS.includes(pathname);
+  return (
+    PUBLIC_PATHS.includes(pathname) ||
+    pathname.startsWith('/share/') ||
+    pathname === '/api/share'
+  );
 }
 
 export function proxy(request: NextRequest) {

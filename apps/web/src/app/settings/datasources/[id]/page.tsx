@@ -2,10 +2,12 @@
 
 import React, { use, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAskData } from '@/context/AskDataContext';
 import { Switch } from '@/components/Switch';
 import { LineageGraph } from '@/components/LineageGraph';
 import {
+  ASKTABLE_SEMANTIC_TYPES,
   buildFallbackSchemaLineage,
   tableMetasFromSchema,
   type ColumnProfileStat,
@@ -18,14 +20,18 @@ import {
   IconDatabase,
   IconRefresh,
   IconSparkles,
+  IconTrash,
 } from '@/components/Icons';
 
 export default function DataSourceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
   const {
     state,
     toggleFieldAiIndex,
     setFieldMask,
+    updateFieldSemType,
+    refreshMetaState,
     updateFieldRemark,
     updateTableRemark,
     toggleFieldHidden,
@@ -284,6 +290,31 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
             <button type="button" className="btn btn-primary btn-sm" disabled={indexBusy} onClick={() => void handleBuildValueIndex()}>
               <IconSparkles size={13} />{indexBusy ? '构建中...' : '构建 Value Index'}
             </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ color: 'var(--danger)' }}
+              onClick={() => {
+                void fetch('/api/workbench', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'delete_datasource', dsId: ds.id }),
+                })
+                  .then((r) => r.json().then((j: { ok?: boolean; error?: string }) => ({ status: r.status, j })))
+                  .then(async ({ j }) => {
+                    if (!j.ok) {
+                      showToast(j.error || '当前数据源仍被智能体引用，无法删除');
+                      return;
+                    }
+                    await refreshMetaState();
+                    showToast(`已安全删除数据源「${ds.name}」`);
+                    router.push('/settings/datasources');
+                  })
+                  .catch(() => showToast('删除数据源请求失败'));
+              }}
+            >
+              <IconTrash size={13} />安全删除数据源
+            </button>
           </div>
         </div>
       </div>
@@ -427,6 +458,34 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                         {profiling ? '采样中...' : '采样数据画像'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void fetch('/api/workbench', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            action: 'resync_table',
+                            tableName: activeTableName,
+                            fields: meta.fields,
+                            dbRemark: meta.dbRemark,
+                          }),
+                        })
+                          .then((r) => r.json())
+                          .then(async (j: { ok?: boolean; message?: string; error?: string }) => {
+                            if (j.ok) {
+                              await refreshMetaState();
+                              showToast(j.message || '单表无损重同步完成');
+                            } else {
+                              showToast(j.error || '单表重同步失败');
+                            }
+                          })
+                          .catch(() => showToast('重同步请求失败'));
+                      }}
+                    >
+                      <IconRefresh size={13} />单表无损重同步
+                    </button>
                     <button type="button" className="btn btn-sm" onClick={() => optimizeTableRemark(activeTableName)}>
                       <IconSparkles size={13} />AI 自动优化表描述
                     </button>
@@ -460,7 +519,24 @@ export default function DataSourceDetailPage({ params }: { params: Promise<{ id:
                       <tr key={f.name} className={f.hidden ? 'row-muted' : undefined}>
                         <td className="mono" style={{ fontWeight: 600 }}>{f.name}</td>
                         <td className="mono" style={{ color: 'var(--fg-muted)' }}>{f.type}</td>
-                        <td><span className="badge">{f.semType}</span></td>
+                        <td>
+                          <select
+                            className="select select-inline"
+                            value={f.semType}
+                            onChange={(e) => updateFieldSemType(activeTableName, idx, e.target.value)}
+                          >
+                            {!ASKTABLE_SEMANTIC_TYPES.some((g) => g.options.includes(f.semType)) && (
+                              <option value={f.semType}>{f.semType}</option>
+                            )}
+                            {ASKTABLE_SEMANTIC_TYPES.map((g) => (
+                              <optgroup key={g.group} label={g.group}>
+                                {g.options.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </td>
                         <td>
                           <input
                             className="input"
