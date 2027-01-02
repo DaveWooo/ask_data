@@ -10,6 +10,7 @@
  * MEMBER_ROLE_VARIABLES_MISSING 拦截，绝不降级为全量查询。
  */
 
+import crypto from 'node:crypto';
 import type { Role } from '@/types/askdata';
 import { readJsonFile, writeJsonFile } from '@/lib/persistence';
 
@@ -26,6 +27,8 @@ export interface MemberRecord {
   dataRole: DataRoleLabel;
   /** 角色变量：key → 值（单值或值列表），例如 { region: ['CN_EAST'] } */
   variables: Record<string, string[]>;
+  /** 成员访问令牌的随机盐：轮换后旧令牌立即失效；空表示已吊销 */
+  tokenSalt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +39,8 @@ export interface PublicMember extends MemberRecord {
   /** 便于界面展示的变量文本，例如 "region = CN_EAST" */
   varsLabel: string;
   missing: boolean;
+  /** 是否已签发成员访问令牌（不暴露 salt 本身） */
+  hasToken?: boolean;
 }
 
 /** 数据角色 → 内部 Role 枚举 */
@@ -144,6 +149,7 @@ function normalizeMember(m: MemberRecord): MemberRecord {
     projRole: m.projRole || '项目成员 (MEMBER)',
     dataRole: m.dataRole === '管理层' || m.dataRole === '执行层' ? m.dataRole : '数据分析师',
     variables,
+    tokenSalt: m.tokenSalt || '',
     createdAt: m.createdAt || new Date().toISOString(),
     updatedAt: m.updatedAt || new Date().toISOString(),
   };
@@ -162,11 +168,13 @@ export function toPublicMember(m: MemberRecord): PublicMember {
   const varsLabel = Object.entries(m.variables)
     .map(([k, v]) => `${k} = ${v.join(', ')}`)
     .join('；');
+  const { tokenSalt, ...rest } = m;
   return {
-    ...m,
+    ...rest,
     missingVars,
     varsLabel,
     missing: missingVars.length > 0,
+    hasToken: Boolean(tokenSalt),
   };
 }
 
@@ -229,6 +237,7 @@ export function upsertMember(input: MemberUpsertInput): MemberUpsertResult {
     projRole: (input.projRole ?? existing?.projRole ?? '项目成员 (MEMBER)').trim(),
     dataRole,
     variables,
+    tokenSalt: existing?.tokenSalt || '',
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   });
@@ -250,6 +259,29 @@ export function resetMembers(): void {
   store.counter = 0;
   seedDefaults(store);
   persist();
+}
+
+/* ------------------------- 成员访问令牌盐 ------------------------- */
+
+/** 轮换成员令牌盐（生成新盐；revoke=true 时清空以吊销） */
+export function rotateMemberToken(memberId: string, revoke = false): string | null {
+  const store = getStore();
+  const member = store.members.get(memberId);
+  if (!member) return null;
+  const salt = revoke ? '' : crypto.randomBytes(12).toString('base64url');
+  member.tokenSalt = salt;
+  member.updatedAt = new Date().toISOString();
+  persist();
+  return salt;
+}
+
+/** 校验令牌中的 salt 是否与成员当前 salt 一致（用于轮换/吊销后失效旧令牌） */
+export function verifyMemberSalt(memberId: string, salt: string): boolean {
+  const member = getMember(memberId);
+  if (!member || !member.tokenSalt || !salt) return false;
+  const a = Buffer.from(member.tokenSalt);
+  const b = Buffer.from(salt);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export interface MemberRlsDecision {

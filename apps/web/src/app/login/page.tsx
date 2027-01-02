@@ -8,6 +8,7 @@ function LoginForm() {
   const search = useSearchParams();
   const next = search.get('next') || '/';
   const [password, setPassword] = useState('');
+  const [memberToken, setMemberToken] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -37,7 +38,7 @@ function LoginForm() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(memberToken.trim() ? { memberToken: memberToken.trim() } : { password }),
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
       if (json.ok) {
@@ -75,12 +76,32 @@ function LoginForm() {
             placeholder="请输入部署时设置的 ASKDATA_ACCESS_PASSWORD"
           />
         </div>
+        <div className="stack-sm">
+          <label style={{ fontSize: 12, fontWeight: 500 }}>或使用成员访问令牌（成员身份登录）</label>
+          <input
+            className="input mono"
+            value={memberToken}
+            onChange={(e) => setMemberToken(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
+            placeholder=".mt_v1.成员id.随机盐.签名"
+          />
+          <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+            成员令牌由管理员在「项目成员」页签发；用它登录后，数据范围由该成员的数据角色与角色变量决定，无法自行切换。
+          </div>
+        </div>
         {message && (
           <div className="callout callout-warning" style={{ fontSize: 12 }}>
             {message}
           </div>
         )}
-        <button type="button" className="btn btn-primary" disabled={busy || !password} onClick={() => void submit()}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy || (!password && !memberToken.trim())}
+          onClick={() => void submit()}
+        >
           {busy ? '正在登录...' : '登录'}
         </button>
       </div>

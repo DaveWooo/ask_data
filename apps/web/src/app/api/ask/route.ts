@@ -8,6 +8,7 @@ import { buildMetricResultTable } from '@/lib/metricResults';
 import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
 import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
 import { resolveMemberRls } from '@/lib/memberStore';
+import { getAuthConfig, readSessionCookie, readSessionToken } from '@/lib/auth';
 import type { SemanticTableInfo } from '@/lib/nl2sql';
 
 interface AskRequestBody {
@@ -85,10 +86,40 @@ export async function POST(req: Request) {
     let memberName: string | undefined;
     let memberRlsValue: string | undefined;
 
-    // 服务端权威：提供 memberId 时，以该成员的数据角色与角色变量为准；
+    // 服务端权威：优先读取会话 Cookie 中由成员令牌签发的成员身份；
+    // 客户端请求体里的 memberId 仅在「无会话成员身份且未开启访问口令控制」时作为兼容入口，
+    // 避免任意调用者通过改写 memberId 冒充他人获取更宽的数据范围。
+    const authCfg = getAuthConfig();
+    const session = readSessionToken(readSessionCookie(req), authCfg.secret || authCfg.password);
+    const sessionMemberId = session.ok ? session.memberId : undefined;
+    const effectiveMemberId = sessionMemberId || (authCfg.required ? undefined : body.memberId);
+    if (authCfg.required && !session.ok) {
+      return NextResponse.json(
+        { ok: false, code: 'UNAUTHORIZED', error: '需要登录后访问' },
+        { status: 401 }
+      );
+    }
+    if (sessionMemberId && body.memberId && body.memberId !== sessionMemberId) {
+      return NextResponse.json(
+        stripSensitiveDtoForRole(
+          {
+            blocked: true,
+            code: 'MEMBER_IDENTITY_MISMATCH',
+            latency: '0.02s',
+            summary: '请求携带的成员身份与当前登录会话不一致，已拒绝执行。',
+            traceSteps: [
+              { name: '会话与成员身份校验', ms: '2ms', detail: `会话成员 ${sessionMemberId} ≠ 请求成员 ${body.memberId}` },
+            ],
+          },
+          'execution'
+        )
+      );
+    }
+
+    // 服务端权威：以解析出的成员身份决定数据角色与角色变量；
     // 缺少必需变量时直接以 MEMBER_ROLE_VARIABLES_MISSING 拦截，不放行全量查询。
-    if (body.memberId) {
-      const decision = resolveMemberRls(body.memberId);
+    if (effectiveMemberId) {
+      const decision = resolveMemberRls(effectiveMemberId);
       if (!decision.ok) {
         return NextResponse.json(
           stripSensitiveDtoForRole(
@@ -101,7 +132,7 @@ export async function POST(req: Request) {
                 {
                   name: '成员与角色变量校验',
                   ms: '3ms',
-                  detail: `成员 ${body.memberId} 校验失败：${decision.error || decision.code}`,
+                  detail: `成员 ${effectiveMemberId} 校验失败：${decision.error || decision.code}`,
                 },
               ],
             },

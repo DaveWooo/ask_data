@@ -76,6 +76,14 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.18.0 — 成员身份与会话绑定（成员访问令牌）
+- **成员访问令牌 (`memberToken.ts` + `/api/members/token`)**：为成员签发绑定身份的令牌（格式 `.mt_v1.<成员id>.<随机盐>.<签名>`），每次签发轮换 salt 使旧令牌立即失效；支持吊销；校验同时核对 HMAC 签名与成员侧 salt。
+- **登录支持成员令牌 (`/api/auth/login`)**：`{ memberToken }` 登录后签发的会话 Cookie 为携带成员身份的 `v2` 令牌（`v2.<过期>.<成员id>.<签名>`），仍兼容旧版 `v1` 令牌；登录页新增「成员访问令牌」输入框。
+- **服务端权威不可伪造**：`/api/ask` 与 `/api/sql/generate` 优先读取**会话中的成员身份**；开启访问口令后无会话直接 401；请求体 `memberId` 与会话成员不一致返回 `MEMBER_IDENTITY_MISMATCH`（ask 拦截、generate 403）。会话成员缺少角色变量时仍按 `MEMBER_ROLE_VARIABLES_MISSING` 拦截。
+- **成员令牌管理权限**：`/api/members/token` 要求已登录；会话已绑定成员时只能管理自己的令牌（`FORBIDDEN`）；成员页新增「签发/轮换」「以该成员登录」按钮与令牌一次性展示。
+- **界面收敛**：欢迎页「以成员身份提问」选择器在会话已绑定成员时禁用并显示当前会话身份，避免与登录身份冲突。
+- **单元测试**：新增 `v18MemberSessionBinding.test.ts`（16 条：v2 令牌、成员 id 清洗、成员令牌签发/轮换/吊销、登录/状态/令牌接口、ask 与 generate 的会话成员校验、认证配置回退）（共 19 个测试文件、170 条用例）。
+
 ### v0.17.0 — 成员角色变量参与服务端 RLS 决策（MEMBER_ROLE_VARIABLES_MISSING）
 - **服务端成员登记表 (`memberStore.ts` + `/api/members`)**：成员记录含项目角色、数据角色与**角色变量**（如 `region=[CN_EAST]`、`user_id=[u_1028]`），落盘到 `$ASKDATA_DATA_DIR/members.json`；`GET /api/members?id=` 直接解析某成员的行级过滤值，缺失时返回 `MEMBER_ROLE_VARIABLES_MISSING`。
 - **`/api/ask` 与 `/api/sql/generate` 支持 `memberId`**：提供成员 id 时以其**数据角色 + 角色变量**为准，覆盖客户端传入的 `role`；受限角色缺少必需变量（管理层 `region`、执行层 `user_id`）时直接拦截，绝不降级为全量查询。真实问数链路把解析出的取值注入 RLS（`region_code IN <值>` / `owner_user_id = <值>`）。

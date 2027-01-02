@@ -8,6 +8,7 @@ import {
 import { executeReadOnlyDbQuery, type DbConnectorConfig } from '@/lib/dbConnector';
 import { getConnection } from '@/lib/connectionStore';
 import { resolveMemberRls } from '@/lib/memberStore';
+import { getAuthConfig, readSessionCookie, readSessionToken } from '@/lib/auth';
 
 interface GenerateBody {
   question?: string;
@@ -40,9 +41,22 @@ export async function POST(req: Request) {
     let role: Role = body.role === 'analyst' || body.role === 'execution' ? body.role : 'management';
     let effectiveRls = body.rls;
 
-    // 服务端权威：提供 memberId 时以成员数据角色与角色变量为准
-    if (body.memberId) {
-      const decision = resolveMemberRls(body.memberId);
+    // 服务端权威：会话中的成员身份优先，客户端 memberId 仅在没有会话成员且未开启访问口令时兼容使用
+    const authCfg = getAuthConfig();
+    const session = readSessionToken(readSessionCookie(req), authCfg.secret || authCfg.password);
+    const sessionMemberId = session.ok ? session.memberId : undefined;
+    const effectiveMemberId = sessionMemberId || (authCfg.required ? undefined : body.memberId);
+    if (authCfg.required && !session.ok) {
+      return NextResponse.json({ ok: false, code: 'UNAUTHORIZED', error: '需要登录后访问' }, { status: 401 });
+    }
+    if (sessionMemberId && body.memberId && body.memberId !== sessionMemberId) {
+      return NextResponse.json(
+        { ok: false, code: 'MEMBER_IDENTITY_MISMATCH', error: '请求成员身份与当前登录会话不一致' },
+        { status: 403 }
+      );
+    }
+    if (effectiveMemberId) {
+      const decision = resolveMemberRls(effectiveMemberId);
       if (!decision.ok) {
         return NextResponse.json(
           { ok: false, code: decision.code, error: decision.error },

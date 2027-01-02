@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ROLE_META, getOpenMetricsForRole } from '@/data/seed';
@@ -29,6 +29,17 @@ export default function WelcomePage() {
   const [slashOpen, setSlashOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [asMember, setAsMember] = useState('');
+  const [sessionMemberId, setSessionMemberId] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    fetch('/api/auth/status')
+      .then((r) => r.json())
+      .then((json: { required?: boolean; memberId?: string }) => {
+        setSessionMemberId(json.memberId);
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, []);
 
   const openMetrics = useMemo(
     () => getOpenMetricsForRole(state.metrics, state.role),
@@ -53,7 +64,8 @@ export default function WelcomePage() {
     setPlusOpen(false);
     setSlashOpen(false);
     try {
-      const chatId = await createChat(q, selectedSkill, asMember || null);
+      // 会话已绑定成员时不再传客户端 memberId（服务端以会话为准）
+      const chatId = await createChat(q, selectedSkill, sessionMemberId ? null : asMember || null);
       router.push(`/chat/${chatId}`);
     } finally {
       setSubmitting(false);
@@ -212,12 +224,21 @@ export default function WelcomePage() {
               <select
                 className="select"
                 style={{ fontSize: 12, padding: '2px 8px' }}
-                value={asMember}
+                value={sessionMemberId ? '' : asMember}
+                disabled={Boolean(sessionMemberId)}
                 onChange={(e) => setAsMember(e.target.value)}
-                title="按指定成员身份提问：服务端会用该成员的数据角色与角色变量注入行级过滤"
+                title={
+                  sessionMemberId
+                    ? '当前登录会话已绑定成员身份，服务端以此为准，无法在此切换'
+                    : '按指定成员身份提问：服务端会用该成员的数据角色与角色变量注入行级过滤'
+                }
                 aria-label="以成员身份提问"
               >
-                <option value="">当前角色身份（{activeMeta.label}）</option>
+                <option value="">
+                  {sessionMemberId
+                    ? `会话身份：${state.members.find((m) => m.id === sessionMemberId)?.name || sessionMemberId}`
+                    : `当前角色身份（${activeMeta.label}）`}
+                </option>
                 {state.members.map((mb) => (
                   <option key={mb.id} value={mb.id}>
                     {mb.name} · {mb.dataRole}

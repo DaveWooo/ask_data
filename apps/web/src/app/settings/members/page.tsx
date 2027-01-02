@@ -8,8 +8,49 @@ import { IconAlert, IconUsers } from '@/components/Icons';
 export default function MembersPage() {
   const { state, openModal, showToast } = useAskData();
   const [serverMembers, setServerMembers] = useState<
-    Array<{ id: string; name: string; dataRole: string; varsLabel: string; missing: boolean; missingVars: string[] }>
+    Array<{
+      id: string;
+      name: string;
+      dataRole: string;
+      varsLabel: string;
+      missing: boolean;
+      missingVars: string[];
+      hasToken?: boolean;
+    }>
   >([]);
+  const [issuedToken, setIssuedToken] = useState<{ memberId: string; token: string } | null>(null);
+  const [tokenBusy, setTokenBusy] = useState(false);
+
+  const refreshServerMembers = () => {
+    void fetch('/api/members')
+      .then((r) => r.json())
+      .then((json: { members?: typeof serverMembers }) => setServerMembers(json.members || []))
+      .catch(() => setServerMembers([]));
+  };
+
+  const handleIssueToken = async (memberId: string, login = false) => {
+    setTokenBusy(true);
+    try {
+      const res = await fetch('/api/members/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId, login }),
+      });
+      const json = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+      if (json.ok && json.token) {
+        setIssuedToken({ memberId, token: json.token });
+        showToast(login ? '已以该成员身份登录当前浏览器' : '已签发成员访问令牌（旧令牌立即失效）');
+        refreshServerMembers();
+        if (login) window.location.reload();
+      } else {
+        showToast(json.error || '成员令牌签发失败');
+      }
+    } catch {
+      showToast('无法调用成员令牌接口');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
 
   useEffect(() => {
     fetch('/api/members')
@@ -116,12 +157,13 @@ export default function MembersPage() {
                 <th>数据角色</th>
                 <th>角色变量（服务端）</th>
                 <th>缺失变量</th>
+                <th>成员令牌</th>
               </tr>
             </thead>
             <tbody>
               {serverMembers.length === 0 ? (
                 <tr>
-                  <td colSpan={4} style={{ color: 'var(--fg-muted)' }}>
+                  <td colSpan={5} style={{ color: 'var(--fg-muted)' }}>
                     暂无服务端成员数据
                   </td>
                 </tr>
@@ -138,12 +180,48 @@ export default function MembersPage() {
                         <span className="badge badge-success">完整</span>
                       )}
                     </td>
+                    <td>
+                      <div className="row-wrap" style={{ gap: 6 }}>
+                        <span className={`badge ${m.hasToken ? 'badge-success' : ''}`}>
+                          {m.hasToken ? '已签发' : '未签发'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={tokenBusy}
+                          onClick={() => void handleIssueToken(m.id, false)}
+                        >
+                          签发/轮换
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={tokenBusy}
+                          onClick={() => void handleIssueToken(m.id, true)}
+                        >
+                          以该成员登录
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
+        {issuedToken && (
+          <div className="callout callout-warning" style={{ fontSize: 12 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+              成员令牌（仅显示一次，请复制后交给该成员用于登录；重新签发会让旧令牌失效）
+            </div>
+            <pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+              {issuedToken.token}
+            </pre>
+            <div style={{ marginTop: 6, color: 'var(--fg-muted)' }}>
+              成员：{issuedToken.memberId} · 登录方式：在 /login 页面粘贴该令牌
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
