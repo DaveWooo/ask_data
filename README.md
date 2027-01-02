@@ -12,6 +12,39 @@
 | **用户分层与指标开放** | **数据分析师**（全量指标 + 全量 SQL + 逐个开放）；**管理层 / 执行层**（仅已开放指标，**严禁可见底层 SQL**） | 结合企业 SSO 与完整审批审计流 |
 | **设计研发流程** | **Phase 0 先完成 Figma 原型图评审** → 再进入编码 | 全程所有文档与代码自动同步至 GitHub |
 
+## 需求完成情况总览（已完成 vs 待完成）
+
+> 基于当前最新代码（`v0.20.0`：`apps/web` 共 **22 个页面**、**34 个 API Route**、**28 个核心业务模块**、**21 个 Vitest 测试文件 / 176 条用例**；`apps/api` 共 **4 个核心模块**、**3 个 pytest 测试文件 / 10 条用例**）逐项核对整理。
+
+### 一、已完成的需求
+
+| 模块域 | 已实现能力 | 核心代码位置 |
+| :--- | :--- | :--- |
+| **数据接入与连接器** | 支持 **SQL Server 2022 (`mssql`)** 与 **MySQL 8.0 (`mysql2`)** 服务端只读直连（连接测试、实时表/视图清单发现、只读查询、超时/行数保护）；26 种数据源目录与 3 步添加向导（含 Schema 筛选、关键字搜表与全选筛选）；连接密码服务端隔离（`connectionStore.ts` + `ASKDATA_SECRET` AES-256-GCM 加密落盘）；采集表管理（登记、统计与同步）。 | [dbConnector.ts](apps/web/src/lib/dbConnector.ts), [connectionStore.ts](apps/web/src/lib/connectionStore.ts), [connectorCatalog.ts](apps/web/src/lib/connectorCatalog.ts), [/api/connections](apps/web/src/app/api/connections/route.ts), [/api/connectors/*](apps/web/src/app/api/connectors/query/route.ts), [/api/collections](apps/web/src/app/api/collections/route.ts) |
+| **表结构、血缘、画像与语义治理** | SQL Server（主键、`MS_Description` 表/列注释、外键、`sys.views` + `sys.sql_modules` 视图血缘解析）与 MySQL（列/表注释、外键）元数据同步与可视化血缘图；≤100 行只读数据画像采样；三层备注优先级（`人工 > 库注释 > AI`，≤255 字）与无损单表重同步；6 组 `ASKTABLE_SEMANTIC_TYPES` 语义类型编辑、6 档脱敏（含银行卡号）、字段隐藏、AI Value Index（≤10 字段/库、≤50,000 去重值）与被智能体引用时安全删库拦截（409）。 | [LineageGraph.tsx](apps/web/src/components/LineageGraph.tsx), [semanticStore.ts](apps/web/src/lib/semanticStore.ts), [workbenchStore.ts](apps/web/src/lib/workbenchStore.ts), [/api/datasources/profile](apps/web/src/app/api/datasources/profile/route.ts), [/api/indexes](apps/web/src/app/api/indexes/route.ts), [/settings/datasources/[id]](apps/web/src/app/settings/datasources/%5Bid%5D/page.tsx) |
+| **Excel / CSV 文件数据源与真查数** | 支持 `.xlsx` / `.xls` 多工作表与 `.csv` / `.tsv` 上传（≤20MB、≤20 Sheet、≤50 列、≤20,000 行截断），自动类型推断、PII 脱敏、元数据生成、内置双工作表 `.xlsx` 一键示例；内存只读 SQL 引擎（`fileQuery.ts`）与 `/api/ask` 文件数据集真查数（隐藏列拦截、聚合/明细查询、动态图表与非分析师 SQL 剥离）。 | [fileImport.ts](apps/web/src/lib/fileImport.ts), [fileQuery.ts](apps/web/src/lib/fileQuery.ts), [/api/files](apps/web/src/app/api/files/route.ts), [/api/files/query](apps/web/src/app/api/files/query/route.ts), [Modals.tsx](apps/web/src/components/Modals.tsx) |
+| **语义指标层与逐指标开放** | GitOps 声明式 YAML 语义层（4 张 CRM 主题宽表 `opp_funnel` / `lead_conversion` / `customer_lifecycle` / `sales_activity` + `glossary.yaml` 同义词词典），支持 YAML 同步/导出；草稿 → 验证 → 发布状态机；数据分析师向管理层/执行层逐个开放指标开关，服务端权威裁决（不信任客户端 `metricOpen`）。 | [semantic_models/crm](semantic_models/crm), [semanticLayer.ts](apps/web/src/lib/semanticLayer.ts), [/api/semantic/sync](apps/web/src/app/api/semantic/sync/route.ts), [/settings/metrics](apps/web/src/app/settings/metrics/page.tsx) |
+| **NL2SQL、对话问数与动态图表** | 真实只读 SQL 问数链路（`liveAsk.ts` + `nl2sql.ts`）：注入表/列备注、训练集 few-shot 召回、Value Index 提示与报错回传修正重试；LLM 客户端指数退避 429/5xx 重试（`llmClient.ts`）；SQL 静态性能分析（A/B/C/D 评分）与训练集管理（禁 `SELECT *`、须 `schema.table`、去重）；元数据引用条、`clarify` 主动澄清与可点击续问、`chart` 开关与 `DynamicDataChart`（折线/柱状/饼图/散点/瀑布图）；结果导出 CSV、复制表格、保存至 Tables 与加入看板。 | [liveAsk.ts](apps/web/src/lib/liveAsk.ts), [nl2sql.ts](apps/web/src/lib/nl2sql.ts), [llmClient.ts](apps/web/src/lib/llmClient.ts), [sqlPerformance.ts](apps/web/src/lib/sqlPerformance.ts), [Charts.tsx](apps/web/src/components/Charts.tsx), [/api/ask](apps/web/src/app/api/ask/route.ts), [/api/sql/generate](apps/web/src/app/api/sql/generate/route.ts), [/api/training](apps/web/src/app/api/training/route.ts), [/chat/[id]](apps/web/src/app/chat/%5Bid%5D/page.tsx) |
+| **四级零信任安全网关与身份权限** | 只读防注入（去注释、禁多语句/DDL/DML/系统表、`SELECT *`、递归子查询表白名单）、敏感列拒绝、括号防 `OR` 绕过 RLS 注入、T-SQL/MySQL/Databricks 三方言转译、PII 掩码与非分析师 DTO 递归剥离 SQL；访问口令保护 + HMAC 签名会话 Cookie（`/login` + `proxy.ts`）；服务端成员登记表、角色变量缺失硬拦截（`MEMBER_ROLE_VARIABLES_MISSING`）及成员访问令牌与会话身份权威绑定（`MEMBER_IDENTITY_MISMATCH`）。 | [securityGateway.ts](apps/web/src/lib/securityGateway.ts), [auth.ts](apps/web/src/lib/auth.ts), [memberStore.ts](apps/web/src/lib/memberStore.ts), [memberToken.ts](apps/web/src/lib/memberToken.ts), [proxy.ts](apps/web/src/proxy.ts), [apps/api/askdata_api/security_gateway.py](apps/api/askdata_api/security_gateway.py) |
+| **智能体、技能、看板与报告分享** | 智能体 6 大页签（配置/共享范围、业务文档标题+关键词自动保存、指标权限、16 项红队评测、审计日志搜索与防公式注入导出、用户反馈溯源/收入训练集/3 项改进快捷入口）；11 套 AskTable 结构化官方技能模板、`scope`（对话/看板）隔离、从对话/看板脱敏提炼技能、挂载智能体门禁对话打磨；确定性 Shapley 归因/漏斗/OLS 预测算子与 Markdown/HTML 经营报告导出；免登录只读公开分享页 `/share/[id]` 与 AI Search `<iframe>` 嵌入代码。 | [skillEngine.ts](apps/web/src/lib/skillEngine.ts), [analyticsEngine.ts](apps/web/src/lib/analyticsEngine.ts), [evalRunner.ts](apps/web/src/lib/evalRunner.ts), [reportExporter.ts](apps/web/src/lib/reportExporter.ts), [auditAndGolden.ts](apps/web/src/lib/auditAndGolden.ts), [/api/skills/assist](apps/web/src/app/api/skills/assist/route.ts), [/api/share](apps/web/src/app/api/share/route.ts), [/share/[id]](apps/web/src/app/share/%5Bid%5D/page.tsx) |
+| **持久化、项目迁移、部署与 CI/CD** | 服务端原子 JSON 持久化（`.askdata/`：连接、工作台元数据、采集表、训练集、值索引、文件数据集、成员）；项目配置导出/导入（新项目命名空间副本，跳过项逐条回报）；Docker / `docker-compose` / `systemd` 用户服务与 standalone 启动脚本（默认端口 `8086`）；GitHub Actions CI（Vitest + ESLint + pytest）与 GitHub Pages 静态原型自动部署（零点击抖动）。 | [persistence.ts](apps/web/src/lib/persistence.ts), [projectExport.ts](apps/web/src/lib/projectExport.ts), [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [scripts/start-prod.sh](scripts/start-prod.sh), [deploy/install-user-service.sh](deploy/install-user-service.sh), [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml) |
+
+### 二、待完成的需求（按推荐优先级）
+
+| 优先级 | 需求项 | 当前代码现状与缺口 | 目标方案 |
+| :--- | :--- | :--- | :--- |
+| **P0** | **关系数据库元数据持久化落地** | 当前状态统一落盘到单机 `$ASKDATA_DATA_DIR/*.json`；`workbenchStore.ts` 已预置 SQL Server / MySQL 5 表 DDL（`buildMetaSchemaDdl`），但尚未接入数据库读写驱动与迁移脚本。 | 新增可选数据库存储层（SQL Server / MySQL / PostgreSQL），支持多实例无状态部署与事务持久化。 |
+| **P0** | **Databricks SQL 真实连接器与更多数据库驱动** | Databricks 仅完成三方言转译、Unity Catalog 命名空间干跑探活与示例表占位；目录中 PostgreSQL / ClickHouse / Doris / StarRocks / Oracle / 达梦等 20+ 数据源标记为 `supported: false`（规划预留）。 | 接入 `@databricks/sql`（HTTP/Thrift）完成实时表发现、画像与只读查询，并按需扩展 PostgreSQL / ClickHouse / Doris 驱动。 |
+| **P0** | **真实 CRM SQL Server / MySQL 生产库端到端联调** | 已具备真实 `mssql`/`mysql2` 驱动与单测，但尚未在目标企业真实百万行 CRM 宽表环境中验证大表画像耗时、`MS_Description` 编码、复杂视图血缘与多区域 RLS 压测。 | 接入企业只读副本实库验证，补齐慢查询限流、连接池复用与异常降级策略。 |
+| **P1** | **Web 与 FastAPI/Python 真实沙箱打通** | `apps/web` 与 `apps/api`（FastAPI + SQLGlot AST）目前独立运行；Web 侧归因/预测使用 TypeScript 内置确定性数据（`analyticsEngine.ts`），`/canvas` 的 Python 节点尚未真实执行用户脚本或基于 SQL 结果 DataFrame 运算。 | 将 `/api/transpile`、`/api/analytics/run` 与 `/canvas` Python 节点路由至隔离 Python 沙箱服务（容器/受限子进程），基于真实 SQL 返回行计算归因与预测。 |
+| **P1** | **自动化定时任务真实调度与消息渠道推送** | `/automations` 与 `automationRunner.ts` 目前仅支持手工触发试运行（Dry-run），停滞商机阈值（18 vs 15）为内置示例值，无后台 Cron 调度与外部消息推送。 | 接入定时任务调度器（Cron / 队列），按执行者 RLS 定期执行真实查询并推送至企业微信 / 飞书 / 钉钉 / 邮件。 |
+| **P1** | **模型组动态路由与真实远程探活** | `modelGateway.ts` 的「探测」按钮目前仅为 URL/协议规则校验（`mode: 'simulated'`）；`/api/ask` 与 `nl2sql.ts` 直接读取环境变量 `LLM_BASE_URL`/`LLM_API_KEY`，尚未按「模型组管理」页面的 `fast`/`omni`/`agent` 槽位动态切换及适配 Anthropic 协议。 | 实现真实 HTTP 探活（`/models` 或最小 token 校验）、模型组加密凭据托管，以及按槽位/协议（OpenAI + Anthropic）动态路由。 |
+| **P1** | **单对话多轮上下文记忆 & 画卷 DAG 实时执行** | `/chat/[id]` 追问已继承 `agentId`/`fileDatasetId`，但每次追问生成新对话且未向 LLM 传递历史轮次（multi-turn history）；`/canvas` 节点点击目前展示预设数据，未按 DAG 拓扑实时串联执行。 | 在单对话内维护多轮消息列表并传入 NL2SQL/摘要上下文；在 `/canvas` 实现上游 SQL → 下游 Python → 图表节点实时执行引擎。 |
+| **P1** | **向量语义检索（Embedding）与服务端实时审计流** | 界面中「重建 Embedding」为交互提示，文档与训练集召回基于关键词/词项匹配；`/api/ask` 每次真实调用尚未自动追加写入服务端持久化审计日志与 Saved Tables 版本快照。 | 引入向量检索（pgvector / 本地向量索引）提升长文档与复杂同义词召回；将 `/api/ask` 与 `/api/connectors/query` 自动落库审计日志并支持服务端分页检索。 |
+| **P2** | **企业 SSO / OIDC 单点登录与指标审批流** | 当前为访问口令 + 成员访问令牌体系，适合中小团队或内网部署；尚未对接企业微信/飞书/OIDC/LDAP 登录，且「申请开放指标」按钮为通知提示，未落库审批单。 | 接入 OIDC/OAuth2 SSO、组织架构自动同步，以及指标开放/角色变量变更的申请-审批闭环。 |
+| **P2** | **IM 机器人与第三方 Agent 生态插件（Plug & Play）** | 当前已提供公开只读页 `/share/[id]` 与 `<iframe>` 嵌入代码，但尚未提供飞书/企微/钉钉对话机器人回调及 Dify / FastGPT / Coze / MCP Tool 标准插件接口。 | 封装标准 REST / OpenAPI / MCP Server 查数插件与 IM Bot 适配器。 |
+| **P2** | **文件 SQL 引擎扩展与生产可观测性** | `fileQuery.ts` 内存引擎仅支持单表基础 SQL（不支持多 Sheet `JOIN`、`DISTINCT`、子查询、日期函数）；缺少 Prometheus 指标、LLM Token 成本统计与查询速率限制。 | 引入 DuckDB/SQLite 内存引擎处理复杂多表文件查询，补充 Token 计量、慢查询监控与 API 限流。 |
+
 ## 文档导航
 
 1. **[需求与标杆选型分析报告](./docs/01-analysis-report.md)**：痛点诊断、AskTable 拆解、2026 主流开源横向对比与已确认边界约束。
@@ -22,21 +55,12 @@
 
 ## Web 工作台源码 (`apps/web`)
 
-已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成与 v3 交互原型对应的 21 个页面、29 个 API Route 以及核心业务引擎（**默认端口 `8086`**）：
+已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成 **22 个页面**、**34 个 API Route**、**28 个核心业务模块** 以及 **21 个 Vitest 单元测试文件（176 条用例）**（**默认端口 `8086`**）：
 
-- **工作台页面**：`/`（欢迎使用）、`/chat/[id]`（对话问数与 `/results` 工具栏）、`/agents` 与 `/agents/[id]`（6 个完整页签，含实时评测基准）、`/dashboard`（看板 Copilot 与全部数据表）、`/canvas`（分析师 3 列 DAG 分析画卷）、`/skills`（11 项 CRM 分析技能）、`/automations`（定时任务与异动监控）。
-- **治理与设置页面**：`/settings/datasources` 与 `/settings/datasources/[id]`、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL、逐个开放开关与 GitOps YAML 同步/导出）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`（括号防 `OR` 绕过 RLS 预览）。
-- **核心引擎 (`apps/web/src/lib/`)**：
-  - `securityGateway.ts`：四级零信任多方言 SQL 安全网关（只读防注入、表/列白名单、括号防 `OR` 绕过 RLS、T-SQL 防整数截断、PII 动态脱敏与非分析师 DTO 物理剥离 SQL）。
-  - `semanticLayer.ts`：GitOps 声明式 YAML 语义层加载器、合并器、同义词与 Pre-RAG 角色硬过滤解析器及 YAML 导出器（对接 `semantic_models/crm/*.yaml`，覆盖全部 4 张 CRM 主题宽表）。
-  - `analyticsEngine.ts`：本地确定性沙箱引擎（Shapley/Midpoint Mix-Rate 归因分解、销售漏斗瓶颈检测、OLS 80% 置信区间预测、CSV 上传自动 PII 脱敏与数值统计）。
-  - `evalRunner.ts`：16 项在线 Golden SQL 与红队越权/SQL 泄露回归评测执行器。
-  - `reportExporter.ts`：自动化经营周/月报导出引擎（Markdown 与可打印 HTML/PDF，严格绑定沙箱聚合 JSON、零客户明文与零 SQL 泄露）。
-  - `modelGateway.ts`：模型端点 URL/协议校验与兼容性探活器（支持 `OpenAI`/`Anthropic` 与 `metadata_only`/`intranet_isolated` 模式识别）。
-  - `datasourceAdapter.ts`：多引擎只读数据源适配器规范与干跑探活器（SQL Server 2022 `RCSI`/`LOCK_TIMEOUT`、MySQL `MAX_EXECUTION_TIME`、Databricks Unity Catalog）。
-  - `auditAndGolden.ts`：审计日志防公式注入 CSV / JSON 导出器与 Golden SQL 只读校验入库器。
-  - `automationRunner.ts`：定时报告任务与异动阈值监控的真实试运行执行器（按执行身份推断 RLS 视角）。
-- **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`、`POST /api/reports/export`、`POST /api/models/probe`、`POST /api/datasources/probe`、`POST /api/automations/run`、`POST /api/audit/export`、`POST /api/golden/save`。
+- **工作台与公开页面**：`/`（欢迎使用与智能体问数）、`/chat/[id]`（对话问数、动态图表、澄清续问与 `/results` 工具栏）、`/agents` 与 `/agents/[id]`（6 个完整页签，含共享范围、文档关键词、红队评测、审计检索与反馈闭环）、`/dashboard`（看板 Copilot 与全部数据表）、`/canvas`（分析师 3 列 DAG 分析画卷）、`/skills`（11 项官方模板、范围隔离与对话打磨）、`/automations`（定时任务与异动监控）、`/login`（访问口令/成员令牌登录）、`/share/[id]`（免登录只读公开分享与 `<iframe>` 嵌入）。
+- **治理与设置页面**：`/settings/datasources`、`/settings/datasources/new`（26 种数据源 3 步向导与表筛选）与 `/settings/datasources/[id]`（字段语义/6 组类型/血缘图/画像/Value Index/无损重同步/安全删除）、`/settings/collections`（采集表）、`/settings/connections`（SQL Server/MySQL 与文件数据集查询台）、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL、逐个开放开关与 GitOps YAML 同步/导出）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`（角色变量与成员访问令牌）、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`（括号防 `OR` 绕过 RLS 预览）。
+- **核心引擎 (`apps/web/src/lib/` 共 28 个模块)**：涵盖 `securityGateway.ts`、`dbConnector.ts`、`connectionStore.ts`、`connectorCatalog.ts`、`fileImport.ts`、`fileQuery.ts`、`liveAsk.ts`、`nl2sql.ts`、`llmClient.ts`、`semanticLayer.ts`、`semanticStore.ts`、`workbenchStore.ts`、`persistence.ts`、`skillEngine.ts`、`sqlPerformance.ts`、`analyticsEngine.ts`、`evalRunner.ts`、`reportExporter.ts`、`projectExport.ts`、`auth.ts`、`memberStore.ts`、`memberToken.ts`、`modelGateway.ts`、`datasourceAdapter.ts`、`auditAndGolden.ts`、`automationRunner.ts`、`metricResults.ts`、`navigation.ts`。
+- **服务端接口 (`apps/web/src/app/api/` 共 34 个 Route)**：涵盖问数与 SQL（`/api/ask`、`/api/sql/generate`、`/api/sql/performance`、`/api/transpile`）、数据连接与元数据（`/api/connections`、`/api/connectors/test|tables|schema|query`、`/api/datasources/probe|profile`、`/api/collections`、`/api/workbench`）、文件数据集（`/api/files`、`/api/files/query`）、语义/训练/索引（`/api/semantic/sync`、`/api/training`、`/api/indexes`、`/api/golden/save`）、分析/技能/报告/分享（`/api/analytics/run`、`/api/skills/assist`、`/api/reports/export`、`/api/share`、`/api/eval/run`、`/api/automations/run`、`/api/audit/export`、`/api/models/probe`）、身份认证与迁移（`/api/auth/login|logout|status`、`/api/members`、`/api/members/token`、`/api/project/export|import`）。
 
 ### 生产部署（Web 工作台）
 
