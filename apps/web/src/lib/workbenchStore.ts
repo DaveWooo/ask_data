@@ -10,6 +10,7 @@ import type {
   FeedbackItem,
   FieldMeta,
   MetricItem,
+  ModelGroup,
   SkillItem,
   TableMeta,
 } from '@/types/askdata';
@@ -17,6 +18,7 @@ import type {
 const WORKBENCH_FILE = 'workbench.json';
 const COLLECTIONS_FILE = 'collections.json';
 const MAX_REMARK_LEN = 255;
+const MAX_AUDIT_LOGS = 500;
 
 export interface WorkbenchState {
   dataSources: DataSourceItem[];
@@ -27,6 +29,7 @@ export interface WorkbenchState {
   docs: BusinessDoc[];
   auditLogs: AuditLogItem[];
   feedbacks: FeedbackItem[];
+  modelGroups?: ModelGroup[];
   publicShareLinks?: Record<string, boolean>;
   sharedChats?: Record<string, ChatTurn>;
 }
@@ -48,6 +51,7 @@ function cloneSeedWorkbench(): WorkbenchState {
     docs: structuredClone(INITIAL_STATE.docs),
     auditLogs: structuredClone(INITIAL_STATE.auditLogs),
     feedbacks: structuredClone(INITIAL_STATE.feedbacks),
+    modelGroups: structuredClone(INITIAL_STATE.modelGroups),
     publicShareLinks: structuredClone(INITIAL_STATE.publicShareLinks || {}),
     sharedChats: {},
   };
@@ -75,6 +79,9 @@ function hydrateFromDisk(): WorkbenchStoreHolder {
         docs: Array.isArray(wbDisk.state.docs) ? wbDisk.state.docs : seedState.docs,
         auditLogs: Array.isArray(wbDisk.state.auditLogs) ? wbDisk.state.auditLogs : seedState.auditLogs,
         feedbacks: Array.isArray(wbDisk.state.feedbacks) ? wbDisk.state.feedbacks : seedState.feedbacks,
+        modelGroups: Array.isArray(wbDisk.state.modelGroups) && wbDisk.state.modelGroups.length > 0
+          ? wbDisk.state.modelGroups
+          : seedState.modelGroups,
         publicShareLinks:
           wbDisk.state.publicShareLinks && typeof wbDisk.state.publicShareLinks === 'object'
             ? wbDisk.state.publicShareLinks
@@ -128,6 +135,9 @@ export function patchWorkbenchState(patch: Partial<WorkbenchState>): WorkbenchSt
     docs: Array.isArray(patch.docs) ? patch.docs : holder.state.docs,
     auditLogs: Array.isArray(patch.auditLogs) ? patch.auditLogs : holder.state.auditLogs,
     feedbacks: Array.isArray(patch.feedbacks) ? patch.feedbacks : holder.state.feedbacks,
+    modelGroups: Array.isArray(patch.modelGroups) && patch.modelGroups.length > 0
+      ? patch.modelGroups
+      : holder.state.modelGroups,
     publicShareLinks:
       patch.publicShareLinks && typeof patch.publicShareLinks === 'object'
         ? patch.publicShareLinks
@@ -140,6 +150,42 @@ export function patchWorkbenchState(patch: Partial<WorkbenchState>): WorkbenchSt
   holder.state = next;
   persistWorkbench();
   return structuredClone(next);
+}
+
+export function appendAuditLog(entry: AuditLogItem): AuditLogItem {
+  const holder = getHolder();
+  const nextLogs = [entry, ...holder.state.auditLogs].slice(0, MAX_AUDIT_LOGS);
+  holder.state = {
+    ...holder.state,
+    auditLogs: nextLogs,
+  };
+  persistWorkbench();
+  return structuredClone(entry);
+}
+
+export function resolveActiveModelSlot(
+  slot: 'fast' | 'omni' | 'agent'
+): {
+  groupId: string;
+  groupName: string;
+  protocol: 'OpenAI' | 'Anthropic';
+  baseUrl: string;
+  privacyMode: string;
+  modelId: string;
+} | null {
+  const groups = getHolder().state.modelGroups || [];
+  const active = groups.find((g) => g.isDefault) || groups[0];
+  if (!active) return null;
+  const routeId = active.routes?.[slot] || active.models.find((m) => m.enabled)?.id || active.models[0]?.id;
+  if (!routeId) return null;
+  return {
+    groupId: active.id,
+    groupName: active.name,
+    protocol: active.protocol,
+    baseUrl: active.baseUrl,
+    privacyMode: active.privacy,
+    modelId: routeId,
+  };
 }
 
 export function resetWorkbenchState(): WorkbenchState {

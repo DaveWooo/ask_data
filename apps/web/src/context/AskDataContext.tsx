@@ -35,7 +35,15 @@ interface AskDataContextValue {
   resetDemo: () => void;
   setThinkMode: (mode: ThinkMode) => void;
   setSelectedDialect: (d: SqlDialect) => void;
-  createChat: (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null, fileDatasetId?: string | null, clarifyChoice?: string | null) => Promise<string>;
+  createChat: (
+    question: string,
+    skill?: string | null,
+    memberId?: string | null,
+    agentId?: string | null,
+    fileDatasetId?: string | null,
+    clarifyChoice?: string | null,
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>
+  ) => Promise<string>;
   refreshMetaState: () => Promise<void>;
   rateChat: (chatId: string, val: 'up' | 'down', comment?: string) => void;
   saveChatToTable: (chatId: string) => string | null;
@@ -285,7 +293,15 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const setSelectedDialect = useCallback((selectedDialect: SqlDialect) => setState((p) => ({ ...p, selectedDialect })), []);
 
   const createChat = useCallback(
-    async (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null, fileDatasetId?: string | null, clarifyChoice?: string | null): Promise<string> => {
+    async (
+      question: string,
+      skill?: string | null,
+      memberId?: string | null,
+      agentId?: string | null,
+      fileDatasetId?: string | null,
+      clarifyChoice?: string | null,
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>
+    ): Promise<string> => {
       const q = question.trim() || '华东大区上月商机赢单率环比变化如何？';
       const id = `c_${Date.now()}`;
       const matchedMetric = state.metrics.find((m) =>
@@ -360,9 +376,9 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             metricOpen: true,
             skill: skill || null,
             ...(agentId ? { agentId } : {}),
-        ...(fileDatasetId ? { fileDatasetId } : {}),
             ...(fileDatasetId ? { fileDatasetId } : {}),
             ...(clarifyChoice ? { clarifyChoice } : {}),
+            ...(Array.isArray(history) && history.length > 0 ? { history } : {}),
             // 指定成员身份提问时，由其数据角色与角色变量决定 RLS（服务端权威）
             ...(memberId ? { memberId } : {}),
             ...(liveConnectionId && liveTables.length > 0

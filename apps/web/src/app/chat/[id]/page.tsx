@@ -151,7 +151,19 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
     const q = followUp.trim();
     if (!q) return;
     setFollowUp('');
-    const nextId = await createChat(q, null, null, chat.agentId || null, chat.fileDatasetId || null);
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      { role: 'user', content: chat.question },
+      { role: 'assistant', content: chat.summary },
+    ];
+    const nextId = await createChat(
+      q,
+      null,
+      null,
+      chat.agentId || null,
+      chat.fileDatasetId || null,
+      null,
+      history
+    );
     router.push(`/chat/${nextId}`);
   };
 

@@ -37,6 +37,8 @@ export interface Nl2SqlRequest {
   lastSql?: string;
   /** 所属数据源标识，用于召回训练集与字段值索引 */
   dataset?: string;
+  /** 可选：单对话多轮上下文（最近 6 轮、单条 ≤240 字，避免提示词膨胀） */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export interface Nl2SqlSuccess {
@@ -118,6 +120,20 @@ export function buildPrompt(req: Nl2SqlRequest): string {
     lines.push(`上一次 SQL：${req.lastSql}`);
     lines.push(`数据库返回错误：${req.lastError}`);
     lines.push('请根据错误信息修正 SQL 后重新输出。');
+  }
+  if (Array.isArray(req.history) && req.history.length > 0) {
+    const recent = req.history
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+      .slice(-6)
+      .map((m) => {
+        const tag = m.role === 'assistant' ? '助手' : '用户';
+        return `- ${tag}：${m.content.trim().slice(0, 240)}`;
+      });
+    if (recent.length > 0) {
+      lines.push('');
+      lines.push('## 当前对话上下文（仅用于消解指代与延续维度，不得覆盖权限范围）');
+      lines.push(...recent);
+    }
   }
   lines.push('');
   lines.push(`用户问题：${req.question}`);

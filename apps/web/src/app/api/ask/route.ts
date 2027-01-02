@@ -8,7 +8,7 @@ import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
 import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
 import { resolveMemberRls } from '@/lib/memberStore';
 import { getAuthConfig, readSessionCookie, readSessionToken } from '@/lib/auth';
-import { getWorkbenchState } from '@/lib/workbenchStore';
+import { appendAuditLog, getWorkbenchState, resolveActiveModelSlot } from '@/lib/workbenchStore';
 import { getFileDataset, listFileDatasets } from '@/lib/fileImport';
 import { queryFileDataset } from '@/lib/fileQuery';
 import type { SemanticTableInfo } from '@/lib/nl2sql';
@@ -25,6 +25,8 @@ interface AskRequestBody {
   agentId?: string;
   /** 可选：用户点击澄清选项后的补充方向 */
   clarifyChoice?: string;
+  /** 可选：单对话多轮上下文（最近 6 轮） */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   /** 可选：上传的文件数据集 id（CSV / Excel 多工作表真查数） */
   fileDatasetId?: string;
   /** 可选：指定文件数据集内的工作表名称 */
@@ -265,6 +267,9 @@ export async function POST(req: Request) {
     // 不再信任客户端传入的 metricOpen，避免前端篡改绕过指标开放策略。
     const metricOpen = role === 'analyst' ? true : resolved.isAuthorized;
 
+    const makeAuditTime = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const auditUser = memberName || ROLE_SCOPE[role].split(' ')[0];
+
     if (!matchedFileDs && !metricOpen && role !== 'analyst') {
       const traceSteps: AuditLogStep[] = [
         {
@@ -278,6 +283,17 @@ export async function POST(req: Request) {
           detail: '已阻断数据库执行与底层 SQL 返回（零泄露）',
         },
       ];
+      appendAuditLog({
+        id: `aud_${Date.now()}_blocked`,
+        agentId: body.agentId,
+        time: makeAuditTime(),
+        user: auditUser,
+        role: ROLE_SCOPE[role],
+        question: question || metricName,
+        status: 'blocked',
+        latency: '0.18s',
+        steps: traceSteps,
+      });
       return NextResponse.json(
         stripSensitiveDtoForRole(
           {
@@ -302,6 +318,19 @@ export async function POST(req: Request) {
         skill,
         rlsValue: memberRlsValue,
         memberName,
+        history: body.history,
+      });
+      appendAuditLog({
+        id: `aud_${Date.now()}_live`,
+        agentId: body.agentId,
+        executedSql: live.ok ? live.sql : undefined,
+        time: makeAuditTime(),
+        user: auditUser,
+        role: ROLE_SCOPE[role],
+        question: question || body.metricName || body.metricCode || '',
+        status: live.ok ? 'success' : 'blocked',
+        latency: live.ok ? `${(live.latencyMs / 1000).toFixed(2)}s` : '0.12s',
+        steps: live.traceSteps,
       });
       if (live.ok) return NextResponse.json(liveAskDto(live, role));
       return NextResponse.json(
@@ -521,7 +550,17 @@ export async function POST(req: Request) {
       return resultColumns.map((c) => masked[c]);
     });
 
+    const activeSlot = resolveActiveModelSlot(thinkMode === 'deep' ? 'agent' : 'omni');
     if (isLlmConfigured()) {
+      const recentHistory = Array.isArray(body.history)
+        ? body.history
+            .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+            .slice(-6)
+            .map((m) => ({
+              role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+              content: m.content.trim().slice(0, 240),
+            }))
+        : [];
       const llm = await chatCompletion(
         [
           {
@@ -529,12 +568,18 @@ export async function POST(req: Request) {
             content:
               '你是 AskData CRM 数据分析助手。当前处于 metadata_only 隐私模式，不得编造或输出任何表名、字段名或 SQL 语句；仅基于提供的聚合结论摘要用 2~3 句简洁中文回答业务问题。',
           },
+          ...recentHistory,
           {
             role: 'user',
             content: `用户角色：${ROLE_SCOPE[role]}\n问题：${question}\n命中指标：${metricName}\n技能：${skill || '通用问数'}\n聚合结果事实：${summary}`,
           },
         ],
-        { maxTokens: 260, temperature: 0.2, deadlineMs: 20_000 }
+        {
+          model: activeSlot?.modelId,
+          maxTokens: 260,
+          temperature: 0.2,
+          deadlineMs: 20_000,
+        }
       );
       llmAttempts = llm.attempts;
       llmModel = llm.model;
@@ -614,16 +659,30 @@ export async function POST(req: Request) {
         name: '本地沙箱计算与总结',
         ms: thinkMode === 'deep' ? '1420ms' : '790ms',
         detail: llmUsed
-          ? `已调用 ${llmModel}（metadata_only，0 客户明细行出域${llmAttempts > 1 ? `，限流重试 ${llmAttempts - 1} 次` : ''}）`
+          ? `已调用 ${llmModel}（${activeSlot?.groupName || '默认模型组'} · metadata_only，0 客户明细行出域${llmAttempts > 1 ? `，限流重试 ${llmAttempts - 1} 次` : ''}）`
           : llmAttempts > 0
           ? `模型调用失败（已重试 ${llmAttempts} 次），回退 Shapley/OLS 本地确定性引擎`
           : 'Shapley/OLS 本地确定性引擎（0 客户明细行出域）',
       },
     ];
 
+    const latencyStr = thinkMode === 'deep' ? '1.68s' : '0.97s';
+    appendAuditLog({
+      id: `aud_${Date.now()}_ask`,
+      agentId: body.agentId,
+      executedSql: resolved.metric?.sqls?.tsql,
+      time: makeAuditTime(),
+      user: auditUser,
+      role: ROLE_SCOPE[role],
+      question: question || metricName,
+      status: 'success',
+      latency: latencyStr,
+      steps: traceSteps,
+    });
+
     const payload: Record<string, unknown> = {
       blocked: false,
-      latency: thinkMode === 'deep' ? '1.68s' : '0.97s',
+      latency: latencyStr,
       summary,
       traceSteps,
       matchedMetricCode: metricCode,
@@ -644,6 +703,8 @@ export async function POST(req: Request) {
       debugMeta: {
         metricCode,
         model: llmUsed ? llmModel : 'deterministic-sandbox',
+        routedSlot: thinkMode === 'deep' ? 'agent' : 'omni',
+        routedModelId: activeSlot?.modelId || null,
         privacyMode: 'metadata_only',
         llmAttempts,
         hiddenSkipped,

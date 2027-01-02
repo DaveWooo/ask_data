@@ -42,6 +42,8 @@ export interface LiveAskInput {
   rlsValue?: string;
   /** 成员标识，仅用于执行链路展示 */
   memberName?: string;
+  /** 可选：单对话多轮上下文 */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export interface LiveAskSuccess {
@@ -198,6 +200,7 @@ export async function runLiveAsk(input: LiveAskInput): Promise<LiveAskResult> {
       lastError: lastError || undefined,
       lastSql: lastSql || undefined,
       dataset: input.dataset ?? conn.id,
+      history: input.history,
     });
     if (!gen.ok) {
       return {

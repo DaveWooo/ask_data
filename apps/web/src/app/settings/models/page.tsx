@@ -105,16 +105,17 @@ export default function ModelsPage() {
                               protocol: active.protocol,
                               baseUrl: active.baseUrl,
                               privacyMode: active.privacy,
+                              live: true,
                             }),
                           })
                             .then((r) => r.json())
-                            .then((res: { message?: string }) => {
-                              showToast(res.message || `模型 ${m.id} 探测完成`);
+                            .then((res: { message?: string; mode?: string }) => {
+                              showToast(res.message || `模型 ${m.id} 探测完成（${res.mode || 'live'}）`);
                             })
                             .catch(() => showToast('模型探测接口暂不可用'));
                         }}
                       >
-                        <IconBolt size={13} />探测
+                        <IconBolt size={13} />实时探活
                       </button>
                       <Switch checked={m.enabled} onChange={() => toggleModelEnabled(active.id, m.id)} />
                     </div>
