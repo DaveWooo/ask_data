@@ -3,6 +3,8 @@ export type SqlDialect = 'tsql' | 'mysql' | 'databricks';
 export type MetricStatus = 'draft' | 'verified' | 'published';
 export type ThinkMode = 'fast' | 'deep';
 export type ThemeMode = 'light' | 'dark';
+export type SkillScope = 'both' | 'chat' | 'dashboard';
+export type ShareScope = 'private' | 'members' | 'project';
 export type PersonaVariant =
   | 'funnel'
   | 'roi'
@@ -13,6 +15,35 @@ export type PersonaVariant =
   | 'exec'
   | 'alert'
   | 'quality';
+
+export interface DynamicChartSpec {
+  kind: 'line' | 'bar' | 'pie' | 'scatter' | 'waterfall';
+  title: string;
+  xKey: string;
+  yKeys: Array<{ key: string; label: string }>;
+}
+
+export interface MetadataUsedSummary {
+  tables: string[];
+  columns: string[];
+  docs: string[];
+  valueMatches: string[];
+  trainingHits: number;
+  skillUsed?: string | null;
+}
+
+export interface CollectionTableRecord {
+  id: string;
+  tableName: string;
+  businessLabel: string;
+  engine: 'mssql' | 'mysql';
+  database: string;
+  rowEstimate: number;
+  syncMode: 'incremental' | 'full';
+  status: 'synced' | 'pending';
+  lastSyncedAt: string;
+  targetMetrics: string[];
+}
 
 export interface DialectSqlMap {
   tsql: string;
@@ -58,6 +89,8 @@ export interface AgentItem {
   updated: string;
   scopeLabel: string;
   isMine: boolean;
+  shareScope?: ShareScope;
+  sharedMembers?: string[];
   sources: string[];
   capabilities: AgentCapabilities;
   skills: string[];
@@ -75,6 +108,9 @@ export interface SkillItem {
   id: string;
   name: string;
   tag: string;
+  scope?: SkillScope;
+  owner?: string;
+  isTemplate?: boolean;
   updated: string;
   desc: string;
   prompt: string;
@@ -108,8 +144,12 @@ export interface FieldMeta {
   semType: string;
   remark: string;
   src: '人工' | '库注释' | 'AI';
+  manualComment?: string;
+  dbComment?: string;
+  aiComment?: string;
   aiIndex: boolean;
   indexedCnt: number;
+  sampleValues?: string[];
   mask: '未启用' | '手机号' | '邮箱' | '人名' | '身份证号' | '银行卡号';
   hidden: boolean;
 }
@@ -118,6 +158,9 @@ export interface TableMeta {
   dsId: string;
   remark: string;
   remarkSrc: '人工' | '库注释' | 'AI';
+  manualRemark?: string;
+  dbRemark?: string;
+  aiRemark?: string;
   fields: FieldMeta[];
 }
 
@@ -170,7 +213,10 @@ export interface CanvasNode {
 
 export interface BusinessDoc {
   id: string;
+  agentId?: string;
   title: string;
+  description?: string;
+  keywords?: string[];
   updated: string;
   content: string;
 }
@@ -201,6 +247,9 @@ export interface AuditLogStep {
 
 export interface AuditLogItem {
   id: string;
+  agentId?: string;
+  chatId?: string;
+  executedSql?: string;
   time: string;
   user: string;
   role: string;
@@ -212,6 +261,11 @@ export interface AuditLogItem {
 
 export interface FeedbackItem {
   id: string;
+  chatId?: string;
+  agentId?: string;
+  sql?: string;
+  executedSql?: string;
+  dsId?: string;
   type: 'up' | 'down';
   status: 'open' | 'resolved';
   user: string;
@@ -302,6 +356,11 @@ export interface ChatTurn {
   resultRows?: Array<Array<string | number | null>>;
   resultNote?: string;
   rowCount?: number;
+  agentId?: string;
+  chartSpec?: DynamicChartSpec | null;
+  metadataUsed?: MetadataUsedSummary;
+  clarifyOptions?: string[];
+  assumptionNote?: string;
 }
 
 export interface ModalPayload {

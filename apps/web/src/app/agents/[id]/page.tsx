@@ -6,6 +6,7 @@ import { getOpenMetricsForRole } from '@/data/seed';
 import { useAskData } from '@/context/AskDataContext';
 import { PersonaAvatar } from '@/components/PersonaAvatar';
 import { MetricStatusBadge, Switch } from '@/components/Switch';
+import type { ShareScope } from '@/types/askdata';
 import {
   IconArrowLeft,
   IconArrowUpRight,
@@ -16,6 +17,7 @@ import {
   IconLock,
   IconPlus,
   IconSave,
+  IconSearch,
   IconShield,
   IconThumbsDown,
   IconThumbsUp,
@@ -31,10 +33,13 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
     openModal,
     toggleAgentCap,
     updateAgentText,
+    updateAgentShare,
     saveDoc,
+    updateDocMeta,
     addDoc,
     runEval,
     toggleFeedbackStatus,
+    refreshMetaState,
     showToast,
   } = useAskData();
 
@@ -45,8 +50,14 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
 
   const [tab, setTab] = useState<AgentTab>('config');
   const [selectedDocId, setSelectedDocId] = useState<string>(state.docs[0]?.id || '');
-  const [docDraft, setDocDraft] = useState<string>(state.docs[0]?.content || '');
+  const [docTitleDraft, setDocTitleDraft] = useState<string | null>(null);
+  const [docDescDraft, setDocDescDraft] = useState<string | null>(null);
+  const [docKwInput, setDocKwInput] = useState('');
+  const [docDraft, setDocDraft] = useState<string | null>(null);
   const [selectedLogId, setSelectedLogId] = useState<string>(state.auditLogs[0]?.id || '');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditStatusFilter, setAuditStatusFilter] = useState<'all' | 'success' | 'blocked'>('all');
+  const [innerLogSearch, setInnerLogSearch] = useState('');
   const [fbFilter, setFbFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [fbType, setFbType] = useState<'all' | 'down' | 'up'>('all');
 
@@ -60,7 +71,17 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
   }
 
   const activeDoc = state.docs.find((d) => d.id === selectedDocId) || state.docs[0];
-  const activeLog = state.auditLogs.find((l) => l.id === selectedLogId) || state.auditLogs[0];
+  const shownDocTitle = docTitleDraft !== null ? docTitleDraft : activeDoc?.title || '';
+  const shownDocDesc = docDescDraft !== null ? docDescDraft : activeDoc?.description || '';
+  const shownDocContent = docDraft !== null ? docDraft : activeDoc?.content || '';
+
+  const filteredLogs = state.auditLogs.filter((l) => {
+    if (auditStatusFilter !== 'all' && l.status !== auditStatusFilter) return false;
+    const kw = auditSearch.trim().toLowerCase();
+    if (kw && !l.question.toLowerCase().includes(kw) && !l.user.toLowerCase().includes(kw)) return false;
+    return true;
+  });
+  const activeLog = filteredLogs.find((l) => l.id === selectedLogId) || filteredLogs[0];
   const visibleMetrics = getOpenMetricsForRole(state.metrics, state.role);
   const filteredFeedbacks = state.feedbacks.filter((f) => {
     if (fbFilter !== 'all' && f.status !== fbFilter) return false;
@@ -70,8 +91,23 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
 
   const handleSelectDoc = (docId: string) => {
     setSelectedDocId(docId);
-    const found = state.docs.find((d) => d.id === docId);
-    setDocDraft(found?.content || '');
+    setDocTitleDraft(null);
+    setDocDescDraft(null);
+    setDocDraft(null);
+  };
+
+  const handleAddDocKeyword = (raw: string) => {
+    if (!activeDoc) return;
+    const parts = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const next = Array.from(new Set([...(activeDoc.keywords || []), ...parts]));
+    updateDocMeta(activeDoc.id, { keywords: next });
+    setDocKwInput('');
+  };
+
+  const handleRemoveDocKeyword = (kw: string) => {
+    if (!activeDoc) return;
+    updateDocMeta(activeDoc.id, { keywords: (activeDoc.keywords || []).filter((x) => x !== kw) });
   };
 
   return (
@@ -88,7 +124,19 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               <p className="page-subtitle">{agent.desc}</p>
             </div>
           </div>
-          <span className="badge badge-primary">{agent.scopeLabel}</span>
+          <div className="row-wrap">
+            <select
+              className="select select-inline"
+              value={agent.shareScope || (agent.scopeLabel.includes('全员') ? 'project' : 'private')}
+              onChange={(e) => updateAgentShare(agent.id, e.target.value as ShareScope)}
+              aria-label="智能体分享范围"
+            >
+              <option value="private">仅自己 / 数据分析师</option>
+              <option value="members">分享给指定成员</option>
+              <option value="project">项目全员可用</option>
+            </select>
+            <span className="badge badge-primary">{agent.scopeLabel}</span>
+          </div>
         </div>
       </div>
 
@@ -114,20 +162,20 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
             </div>
             <div className="row-wrap">
               {agent.sources.length === 0 ? (
-                <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>暂未绑定数据源</span>
+                <span style={{ fontSize: 12, color: 'var(--warning)' }}>暂未绑定数据源（未绑定时智能体将拦截提问）</span>
               ) : (
                 agent.sources.map((s) => {
-                  const ds = state.dataSources.find((d) => d.name === s);
+                  const ds = state.dataSources.find((d) => d.id === s || d.name === s);
                   if (state.role === 'analyst' && ds) {
                     return (
                       <Link key={s} href={`/settings/datasources/${ds.id}`} className="badge badge-primary">
-                        <IconDatabase size={12} />{s}
+                        <IconDatabase size={12} />{ds.name}
                       </Link>
                     );
                   }
                   return (
                     <span key={s} className="badge badge-primary">
-                      <IconDatabase size={12} />{s}
+                      <IconDatabase size={12} />{ds?.name || s}
                     </span>
                   );
                 })
@@ -211,9 +259,11 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               className="btn btn-primary btn-sm"
               style={{ marginBottom: 6 }}
               onClick={() => {
-                const newId = addDoc();
+                const newId = addDoc(agent.id);
                 setSelectedDocId(newId);
-                setDocDraft('# 业务规则说明\n在此填写数据库结构之外的术语定义、枚举映射与排除条件。');
+                setDocTitleDraft(null);
+                setDocDescDraft(null);
+                setDocDraft(null);
               }}
             >
               <IconPlus size={13} />新建业务文档
@@ -229,7 +279,7 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--fg)', fontWeight: 500 }}>
                   <IconDoc size={13} />{d.title}
                 </span>
-                <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>更新于 {d.updated}</span>
+                <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{d.description || `更新于 ${d.updated}`}</span>
               </button>
             ))}
           </div>
@@ -237,24 +287,103 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
             {activeDoc && (
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{activeDoc.title}</div>
-                    <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>最近更新：{activeDoc.updated}</div>
-                  </div>
+                  <span className="badge tabular-nums">标题 {shownDocTitle.length} / 255 · 失焦自动保存</span>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => saveDoc(activeDoc.id, docDraft)}
+                    onClick={() => {
+                      updateDocMeta(activeDoc.id, {
+                        title: shownDocTitle.trim() || activeDoc.title,
+                        description: shownDocDesc,
+                        content: shownDocContent,
+                      });
+                      saveDoc(activeDoc.id, shownDocContent);
+                      setDocTitleDraft(null);
+                      setDocDescDraft(null);
+                      setDocDraft(null);
+                    }}
                   >
-                    <IconSave size={13} />保存并重建 Embedding
+                    <IconSave size={13} />保存并重建检索索引
                   </button>
                 </div>
-                <textarea
-                  className="textarea mono"
-                  rows={14}
-                  value={docDraft}
-                  onChange={(e) => setDocDraft(e.target.value)}
-                />
+
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>文档标题（最长 255 字符）</label>
+                  <input
+                    className="input"
+                    maxLength={255}
+                    value={shownDocTitle}
+                    onChange={(e) => setDocTitleDraft(e.target.value)}
+                    onBlur={() => {
+                      if (docTitleDraft !== null) {
+                        updateDocMeta(activeDoc.id, { title: docTitleDraft });
+                        setDocTitleDraft(null);
+                      }
+                    }}
+                  />
+                </div>
+
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>一句话描述（用于摘要检索）</label>
+                  <input
+                    className="input"
+                    value={shownDocDesc}
+                    onChange={(e) => setDocDescDraft(e.target.value)}
+                    onBlur={() => {
+                      if (docDescDraft !== null) {
+                        updateDocMeta(activeDoc.id, { description: docDescDraft });
+                        setDocDescDraft(null);
+                      }
+                    }}
+                    placeholder="例如：销售额、GMV 的计算口径与测试数据排除规则"
+                  />
+                </div>
+
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>关键词标签（回车或逗号添加，提升提问命中率）</label>
+                  <div className="row-wrap">
+                    {(activeDoc.keywords || []).map((kw) => (
+                      <button
+                        key={kw}
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => handleRemoveDocKeyword(kw)}
+                        title="点击移除关键词"
+                      >
+                        {kw} ×
+                      </button>
+                    ))}
+                    <input
+                      className="input"
+                      style={{ width: 180, padding: '4px 8px' }}
+                      value={docKwInput}
+                      onChange={(e) => setDocKwInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ',') {
+                          e.preventDefault();
+                          handleAddDocKeyword(docKwInput);
+                        }
+                      }}
+                      placeholder="输入别名如 GMV 后回车"
+                    />
+                  </div>
+                </div>
+
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>规则正文</label>
+                  <textarea
+                    className="textarea mono"
+                    rows={10}
+                    value={shownDocContent}
+                    onChange={(e) => setDocDraft(e.target.value)}
+                    onBlur={() => {
+                      if (docDraft !== null) {
+                        updateDocMeta(activeDoc.id, { content: docDraft });
+                        setDocDraft(null);
+                      }
+                    }}
+                  />
+                </div>
               </>
             )}
           </div>
@@ -362,9 +491,22 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
       {/* 5. 审计日志 */}
       {tab === 'audit' && (
         <div className="stack-md">
-          <div className="toolbar">
-            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              共 <strong className="tabular-nums">{state.auditLogs.length}</strong> 条审计记录（导出 CSV 已内置防公式注入保护）
+          <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div className="row-wrap">
+              <div className="search-wrap" style={{ minWidth: 200 }}>
+                <span className="search-icon"><IconSearch /></span>
+                <input
+                  className="input"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="按问题或用户筛选..."
+                />
+              </div>
+              <div className="segmented">
+                <button type="button" className={`seg-btn ${auditStatusFilter === 'all' ? 'active' : ''}`} onClick={() => setAuditStatusFilter('all')}>全部</button>
+                <button type="button" className={`seg-btn ${auditStatusFilter === 'success' ? 'active' : ''}`} onClick={() => setAuditStatusFilter('success')}>成功</button>
+                <button type="button" className={`seg-btn ${auditStatusFilter === 'blocked' ? 'active' : ''}`} onClick={() => setAuditStatusFilter('blocked')}>拦截</button>
+              </div>
             </div>
             <div className="row-wrap">
               {(['csv', 'json'] as const).map((fmt) => (
@@ -376,7 +518,7 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
                     void fetch('/api/audit/export', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ logs: state.auditLogs, format: fmt }),
+                      body: JSON.stringify({ logs: filteredLogs, format: fmt }),
                     })
                       .then((r) => r.json())
                       .then((res: { ok?: boolean; exported?: { fileName: string; mimeType: string; content: string; count: number } }) => {
@@ -398,56 +540,82 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               ))}
             </div>
           </div>
+
           <div className="split-master-detail">
-          <div className="split-left">
-            {state.auditLogs.map((log) => (
-              <button
-                key={log.id}
-                type="button"
-                className={`nav-item ${activeLog?.id === log.id ? 'active' : ''}`}
-                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
-                onClick={() => setSelectedLogId(log.id)}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 6 }}>
-                  <span style={{ fontWeight: 600, color: 'var(--fg)' }}>{log.user}</span>
-                  <span className={`badge ${log.status === 'success' ? 'badge-success' : 'badge-warning'}`}>
-                    {log.status === 'success' ? '成功' : '拦截'}
-                  </span>
-                </div>
-                <span style={{ fontSize: 12, color: 'var(--fg-muted)', whiteSpace: 'normal', lineHeight: 1.4 }}>{log.question}</span>
-                <span className="tabular-nums" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{log.time} · {log.latency}</span>
-              </button>
-            ))}
-          </div>
-          <div className="split-right" style={{ justifyContent: 'flex-start', gap: 14 }}>
-            {activeLog && (
-              <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{activeLog.question}</div>
-                    <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>
-                      {activeLog.user} · {activeLog.role} · {activeLog.time}
+            <div className="split-left">
+              {filteredLogs.map((log) => (
+                <button
+                  key={log.id}
+                  type="button"
+                  className={`nav-item ${activeLog?.id === log.id ? 'active' : ''}`}
+                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+                  onClick={() => setSelectedLogId(log.id)}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 6 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--fg)' }}>{log.user}</span>
+                    <span className={`badge ${log.status === 'success' ? 'badge-success' : 'badge-warning'}`}>
+                      {log.status === 'success' ? '成功' : '拦截'}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 12, color: 'var(--fg-muted)', whiteSpace: 'normal', lineHeight: 1.4 }}>{log.question}</span>
+                  <span className="tabular-nums" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{log.time} · {log.latency}</span>
+                </button>
+              ))}
+            </div>
+            <div className="split-right" style={{ justifyContent: 'flex-start', gap: 14 }}>
+              {activeLog && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{activeLog.question}</div>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>
+                        {activeLog.user} · {activeLog.role} · {activeLog.time}
+                      </div>
+                    </div>
+                    <div className="row-wrap">
+                      <span className="badge tabular-nums">{activeLog.latency}</span>
+                      {activeLog.chatId && (
+                        <Link href={`/chat/${activeLog.chatId}`} className="btn-link">
+                          查看原对话 <IconArrowUpRight size={12} />
+                        </Link>
+                      )}
                     </div>
                   </div>
-                  <span className="badge tabular-nums">{activeLog.latency}</span>
-                </div>
-                <div className="stack-sm">
-                  {activeLog.steps.map((st, i) => (
-                    <div key={i} className="callout" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-                      <div>
-                        <div style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <IconShield size={13} />{i + 1}. {st.name}
+                  <div className="search-wrap" style={{ maxWidth: 320 }}>
+                    <span className="search-icon"><IconSearch /></span>
+                    <input
+                      className="input"
+                      value={innerLogSearch}
+                      onChange={(e) => setInnerLogSearch(e.target.value)}
+                      placeholder="搜索本轮执行内容（表名/步骤/SQL）..."
+                    />
+                  </div>
+                  <div className="stack-sm">
+                    {activeLog.steps
+                      .filter((st) => {
+                        const kw = innerLogSearch.trim().toLowerCase();
+                        if (!kw) return true;
+                        return st.name.toLowerCase().includes(kw) || st.detail.toLowerCase().includes(kw);
+                      })
+                      .map((st, i) => (
+                        <div key={i} className="callout" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                          <div>
+                            <div style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <IconShield size={13} />{i + 1}. {st.name}
+                            </div>
+                            <div style={{ color: 'var(--fg-muted)', marginTop: 3 }}>{st.detail}</div>
+                          </div>
+                          <span className="tabular-nums" style={{ color: 'var(--fg-muted)', flexShrink: 0 }}>{st.ms}</span>
                         </div>
-                        <div style={{ color: 'var(--fg-muted)', marginTop: 3 }}>{st.detail}</div>
-                      </div>
-                      <span className="tabular-nums" style={{ color: 'var(--fg-muted)', flexShrink: 0 }}>{st.ms}</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
+                      ))}
+                  </div>
+                  {state.role === 'analyst' && activeLog.executedSql && (
+                    <pre className="code-block mono" style={{ margin: 0 }}>{activeLog.executedSql}</pre>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
         </div>
       )}
 
@@ -481,6 +649,9 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
                       </span>
                       <span style={{ fontWeight: 600 }}>{fb.user}</span>
                       <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{fb.time}</span>
+                      <Link href={`/chat/${fb.chatId || 'c_winrate'}`} className="btn-link">
+                        跳转原对话 <IconArrowUpRight size={12} />
+                      </Link>
                     </div>
                     <button
                       type="button"
@@ -496,6 +667,51 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
                   <div style={{ fontSize: 13 }}><strong>原问题：</strong>{fb.question}</div>
                   <div style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>{fb.comment}</div>
                   <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>治理建议：{fb.hint}</div>
+                  <div className="row-wrap" style={{ paddingTop: 4 }}>
+                    {fb.type === 'up' && state.role === 'analyst' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          const sql =
+                            fb.executedSql ||
+                            'SELECT TOP 100 [close_month], COUNT(*) AS [cnt] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide] GROUP BY [close_month];';
+                          void fetch('/api/training', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              dataset: fb.dsId || 'crm_dw',
+                              question: fb.question,
+                              sql,
+                              dialect: 'tsql',
+                              source: 'feedback',
+                            }),
+                          })
+                            .then((r) => r.json())
+                            .then(async (j: { ok?: boolean; message?: string; error?: string }) => {
+                              await refreshMetaState();
+                              showToast(j.ok ? j.message || '已收入数据源训练集' : j.error || '加入训练集失败');
+                            })
+                            .catch(() => showToast('请求失败'));
+                        }}
+                      >
+                        <IconDatabase size={12} />收入训练集
+                      </button>
+                    )}
+                    {fb.type === 'down' && (
+                      <>
+                        <Link href="/settings/datasources/ds_mssql" className="btn btn-sm">
+                          <IconDatabase size={12} />补充表与字段备注
+                        </Link>
+                        <button type="button" className="btn btn-sm" onClick={() => setTab('docs')}>
+                          <IconDoc size={12} />修改业务文档
+                        </button>
+                        <Link href="/skills" className="btn btn-sm">
+                          <IconWand size={12} />调整分析技能
+                        </Link>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))
             )}

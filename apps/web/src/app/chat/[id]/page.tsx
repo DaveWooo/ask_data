@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ROLE_META, isMetricVisibleToRole } from '@/data/seed';
 import { useAskData } from '@/context/AskDataContext';
-import { ChannelRoiChart, WinRateChart } from '@/components/Charts';
+import { ChannelRoiChart, DynamicDataChart, WinRateChart } from '@/components/Charts';
 import type { SqlDialect } from '@/types/askdata';
 import {
   IconArrowUp,
@@ -14,6 +14,7 @@ import {
   IconChevronDown,
   IconCode,
   IconCopy,
+  IconDatabase,
   IconDownload,
   IconLock,
   IconPin,
@@ -22,6 +23,7 @@ import {
   IconShield,
   IconThumbsDown,
   IconThumbsUp,
+  IconWand,
 } from '@/components/Icons';
 
 const WIN_RATE_ROWS = [
@@ -52,6 +54,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
     saveChatToTable,
     addChatToDashboard,
     openModal,
+    refreshMetaState,
     showToast,
   } = useAskData();
 
@@ -82,7 +85,13 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
 
   const isVisible = isMetricVisibleToRole(metric, state.role);
   const isBlocked = !isVisible || (chat.chart === 'blocked' && state.role !== 'analyst');
-  const activeTab = resultTab === 'sql' && state.role !== 'analyst' ? 'chart' : resultTab;
+  const chartHidden = chat.chartSpec === null;
+  const activeTab =
+    resultTab === 'sql' && state.role !== 'analyst'
+      ? chartHidden ? 'table' : 'chart'
+      : resultTab === 'chart' && chartHidden
+      ? 'table'
+      : resultTab;
 
   const isRoi = chat.chart === 'roi';
   const hasServerResult = Array.isArray(chat.resultColumns) && chat.resultColumns.length > 0;
@@ -96,6 +105,24 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
     : isRoi
     ? ROI_ROWS
     : WIN_RATE_ROWS;
+
+  const dynamicRows =
+    !hasServerResult || !chat.chartSpec
+      ? []
+      : tableRows.map((row) => {
+          const obj: Record<string, unknown> = {};
+          tableCols.forEach((col, ci) => {
+            const raw = row[ci];
+            if (ci === 0) {
+              obj[col] = raw == null ? '' : String(raw);
+            } else {
+              const parsed =
+                typeof raw === 'number' ? raw : parseFloat(String(raw ?? '').replace(/[,%¥x]/g, ''));
+              obj[col] = Number.isFinite(parsed) ? parsed : raw ?? '';
+            }
+          });
+          return obj;
+        });
 
   const csvCell = (v: string | number | null) => {
     const s = v == null ? '' : String(v);
@@ -211,12 +238,22 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
       ) : (
         <div className="card stack-md" style={{ padding: 20 }}>
           <div style={{ fontSize: 13, lineHeight: 1.65 }}>{chat.summary}</div>
+          {chat.metadataUsed && (
+            <div className="row-wrap" style={{ gap: 6, fontSize: 11, color: 'var(--fg-muted)' }}>
+              <span className="badge">元数据表：{chat.metadataUsed.tables.join('、') || '默认宽表'}</span>
+              {chat.metadataUsed.docs.length > 0 && <span className="badge">引用文档：{chat.metadataUsed.docs.join('、')}</span>}
+              {chat.metadataUsed.valueMatches.length > 0 && <span className="badge">值索引命中：{chat.metadataUsed.valueMatches.join('、')}</span>}
+              {chat.metadataUsed.skillUsed && <span className="badge badge-primary">技能：{chat.metadataUsed.skillUsed}</span>}
+            </div>
+          )}
 
           {/* Result Tabs */}
           <div className="tab-bar">
-            <button type="button" className={`tab-btn ${activeTab === 'chart' ? 'active' : ''}`} onClick={() => setResultTab('chart')}>
-              <IconChartBar size={14} />图表
-            </button>
+            {!chartHidden && (
+              <button type="button" className={`tab-btn ${activeTab === 'chart' ? 'active' : ''}`} onClick={() => setResultTab('chart')}>
+                <IconChartBar size={14} />图表
+              </button>
+            )}
             <button type="button" className={`tab-btn ${activeTab === 'table' ? 'active' : ''}`} onClick={() => setResultTab('table')}>
               数据表
             </button>
@@ -231,7 +268,15 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
           </div>
 
           {activeTab === 'chart' && (
-            <div>{isRoi ? <ChannelRoiChart /> : <WinRateChart />}</div>
+            <div>
+              {hasServerResult && chat.chartSpec && dynamicRows.length > 0 ? (
+                <DynamicDataChart spec={chat.chartSpec} rows={dynamicRows} />
+              ) : isRoi ? (
+                <ChannelRoiChart />
+              ) : (
+                <WinRateChart />
+              )}
+            </div>
           )}
 
           {activeTab === 'table' && (
@@ -351,6 +396,63 @@ export default function ChatDetailPage({ params }: { params: Promise<{ id: strin
               <button type="button" className="btn btn-sm" onClick={handleCopyTable}>
                 <IconCopy size={13} />复制表格
               </button>
+              {state.role === 'analyst' && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const sql = metric?.sqls.tsql || 'SELECT TOP 100 [opp_id] FROM [crm_dw].[dbo].[dws_crm_opp_funnel_wide];';
+                      void fetch('/api/training', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          dataset: 'crm_dw',
+                          question: chat.question,
+                          sql,
+                          dialect: 'tsql',
+                          source: 'feedback',
+                        }),
+                      })
+                        .then((r) => r.json())
+                        .then((j: { ok?: boolean; error?: string }) => {
+                          showToast(j.ok ? '已收入服务端训练集' : j.error || '收入训练集失败');
+                        })
+                        .catch(() => showToast('请求失败'));
+                    }}
+                  >
+                    <IconDatabase size={13} />收入训练集
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      void fetch('/api/skills/assist', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'extract_from_chat',
+                          agentId: chat.agentId || state.agents[0]?.id,
+                          question: chat.question,
+                          summary: chat.summary,
+                        }),
+                      })
+                        .then((r) => r.json())
+                        .then(async (j: { ok?: boolean; skill?: { name: string }; error?: string }) => {
+                          if (j.ok) {
+                            await refreshMetaState();
+                            showToast(`已提炼技能「${j.skill?.name || ''}」（已剥离具体数值与权限条件）`);
+                          } else {
+                            showToast(j.error || '提取技能失败');
+                          }
+                        })
+                        .catch(() => showToast('请求失败'));
+                    }}
+                  >
+                    <IconWand size={13} />提取为技能
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"

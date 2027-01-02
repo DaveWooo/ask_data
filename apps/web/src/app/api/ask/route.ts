@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { INITIAL_STATE } from '@/data/seed';
-import type { AuditLogStep, Role, ThinkMode } from '@/types/askdata';
+import type { AuditLogStep, DynamicChartSpec, MetadataUsedSummary, Role, ThinkMode } from '@/types/askdata';
 import { maskRowPii, stripSensitiveDtoForRole } from '@/lib/securityGateway';
 import { loadSemanticRepository, resolveMetricForQuestion } from '@/lib/semanticLayer';
 import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsEngine';
@@ -9,6 +8,7 @@ import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
 import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
 import { resolveMemberRls } from '@/lib/memberStore';
 import { getAuthConfig, readSessionCookie, readSessionToken } from '@/lib/auth';
+import { getWorkbenchState } from '@/lib/workbenchStore';
 import type { SemanticTableInfo } from '@/lib/nl2sql';
 
 interface AskRequestBody {
@@ -19,6 +19,10 @@ interface AskRequestBody {
   metricName?: string;
   metricOpen?: boolean;
   skill?: string | null;
+  /** 可选：关联智能体 id，用于数据源交集与能力开关判定 */
+  agentId?: string;
+  /** 可选：用户点击澄清选项后的补充方向 */
+  clarifyChoice?: string;
   /** 可选：服务端登记的连接 id，提供时走真实只读 SQL 执行链路 */
   connectionId?: string;
   /** 可选：服务端登记的成员 id；提供时以其数据角色与角色变量决定 RLS，覆盖客户端传入的 role */
@@ -146,23 +150,95 @@ export async function POST(req: Request) {
       memberRlsValue = decision.rlsValue;
     }
 
+    const wb = getWorkbenchState();
+    const agent = body.agentId ? wb.agents.find((a) => a.id === body.agentId) : undefined;
+    if (body.agentId && agent && agent.sources.length === 0) {
+      return NextResponse.json(
+        stripSensitiveDtoForRole(
+          {
+            blocked: true,
+            code: 'AGENT_NO_DATASOURCE',
+            latency: '0.08s',
+            summary: `智能体「${agent.name}」尚未绑定任何数据源，请先前往「智能体 → 配置 → 数据源」绑定数据源后再提问。`,
+            traceSteps: [
+              { name: '数据源交集校验', ms: '8ms', detail: '智能体未绑定数据源，已拦截执行' },
+            ],
+          },
+          role
+        )
+      );
+    }
+
     let synonyms: Record<string, string> = {};
-    let catalog = INITIAL_STATE.metrics;
+    let catalog = wb.metrics;
     try {
       const repo = loadSemanticRepository();
       synonyms = repo.synonyms;
       const existingCodes = new Set(catalog.map((m) => m.code));
       catalog = [...catalog, ...repo.metrics.filter((m) => !existingCodes.has(m.code))];
     } catch {
-      // Graceful fallback to seed metrics if YAML directory unavailable
+      // Graceful fallback to workbench metrics if YAML directory unavailable
     }
 
+    const qLower = question.toLowerCase();
+    const matchedDocs = wb.docs
+      .filter((d) => [...(d.keywords || []), d.title].some((k) => k && qLower.includes(k.toLowerCase())))
+      .map((d) => d.title);
+
+    let activeSkill: string | null = skill;
+    if (activeSkill) {
+      const skObj = wb.skills.find((s) => s.name === activeSkill || s.id === activeSkill);
+      if (skObj && skObj.scope === 'dashboard') {
+        activeSkill = null;
+      }
+    } else if (agent) {
+      const mounted = wb.skills.filter((s) => agent.skills.includes(s.id) && s.scope !== 'dashboard');
+      const autoHit = mounted.find((s) => {
+        const kws = s.name.split(/[\s/]+/).concat(s.desc.match(/归因|漏斗|预测|异常|对比|周期|报告/g) || []);
+        return kws.some((k) => k.length >= 2 && question.includes(k));
+      });
+      if (autoHit) activeSkill = autoHit.name;
+    }
+
+    const effectiveQuestion = body.clarifyChoice ? `${question} ${body.clarifyChoice}`.trim() : question;
     const resolved = resolveMetricForQuestion(
-      question || body.metricName || body.metricCode || '',
+      effectiveQuestion || body.metricName || body.metricCode || '',
       catalog,
       role,
       synonyms
     );
+
+    const isVague =
+      !resolved.matchedTerm &&
+      matchedDocs.length === 0 &&
+      !/赢单|成交|线索|ROI|渠道|MQL|客单|周期|预测|留存|NDR|流失|跟进|停滞|毛利|首响|覆盖率|推进率|预算|商机|金额/i.test(
+        question
+      );
+    let assumptionNote: string | undefined;
+    if (body.agentId && isVague && !body.clarifyChoice) {
+      if (agent?.capabilities.clarify !== false) {
+        return NextResponse.json(
+          stripSensitiveDtoForRole(
+            {
+              blocked: false,
+              needsClarification: true,
+              clarifyOptions: [
+                '华东大区近6个月商机赢单率趋势',
+                '各投放渠道线索数与 ROI 对比',
+                '超过 14 天未跟进的高意向商机',
+              ],
+              latency: '0.14s',
+              summary: '您的问题缺少具体的指标口径或时间范围，请先选择要确认的分析方向：',
+              traceSteps: [
+                { name: '用户澄清开关生效', ms: '12ms', detail: '检测到问题条件不明确，已触发主动澄清选项' },
+              ],
+            },
+            role
+          )
+        );
+      }
+      assumptionNote = '已关闭「用户澄清」开关，系统默认按「近 6 个月商机赢单率」口径统计。';
+    }
 
     const metricCode = body.metricCode || resolved.metric?.code || 'opp_win_rate';
     const metricName = body.metricName || resolved.metric?.name || '商机赢单率';
@@ -265,11 +341,62 @@ export async function POST(req: Request) {
       // 限流/网络错误时已在 llmClient 内按指数退避重试；最终失败则静默回退本地确定性摘要
     }
 
+    const targetTableKey =
+      Object.keys(wb.tableMeta).find((k) => resolved.metric?.domain && k.includes(resolved.metric.domain)) ||
+      Object.keys(wb.tableMeta).find((k) => k === 'dws_crm_opp_funnel_wide') ||
+      Object.keys(wb.tableMeta)[0] ||
+      'dws_crm_opp_funnel_wide';
+    const targetMeta = wb.tableMeta[targetTableKey];
+    const visibleCols = (targetMeta?.fields || []).filter((f) => !f.hidden).map((f) => f.name);
+    const hiddenSkipped = (targetMeta?.fields || []).filter((f) => f.hidden).map((f) => f.name);
+    const valueMatches: string[] = [];
+    for (const f of targetMeta?.fields || []) {
+      if (!f.aiIndex || f.hidden || !Array.isArray(f.sampleValues)) continue;
+      for (const sv of f.sampleValues) {
+        if (sv.length >= 2 && qLower.includes(sv.toLowerCase())) {
+          valueMatches.push(`${f.name}='${sv}'`);
+        }
+      }
+    }
+
+    const metadataUsed: MetadataUsedSummary = {
+      tables: [targetTableKey],
+      columns: visibleCols.slice(0, 8),
+      docs: matchedDocs,
+      valueMatches,
+      trainingHits: 0,
+      skillUsed: activeSkill,
+    };
+
+    let chartSpec: DynamicChartSpec | null = null;
+    if (agent?.capabilities.chart !== false && maskedRows.length > 0 && resultColumns.length >= 2) {
+      const xKey = resultColumns[0];
+      const yKey = resultColumns[1];
+      const kind: DynamicChartSpec['kind'] =
+        /归因|瀑布/.test(question) || (activeSkill && /归因/.test(activeSkill))
+          ? 'waterfall'
+          : /占比|构成|比例|分布/.test(question) && maskedRows.length <= 8
+          ? 'pie'
+          : /月|周|日|趋势|预测/.test(question)
+          ? 'line'
+          : 'bar';
+      chartSpec = {
+        kind,
+        title: `${metricName} (${xKey} × ${yKey})`,
+        xKey,
+        yKeys: [{ key: yKey, label: yKey }],
+      };
+    }
+
+    if (assumptionNote) {
+      summary = `${summary} [${assumptionNote}]`;
+    }
+
     const traceSteps: AuditLogStep[] = [
       {
         name: '语义与同义词检索',
         ms: thinkMode === 'deep' ? '220ms' : '140ms',
-        detail: `命中指标「${metricName}」${resolved.matchedTerm ? `（同义词：${resolved.matchedTerm}）` : ''}${skill ? ` · 挂载技能 ${skill}` : ''}`,
+        detail: `命中指标「${metricName}」${resolved.matchedTerm ? `（同义词：${resolved.matchedTerm}）` : ''} · 表 ${targetTableKey} · 值索引命中 ${valueMatches.length} 项 · 文档 ${matchedDocs.length} 篇${activeSkill ? ` · 挂载技能 ${activeSkill}` : ''}`,
       },
       {
         name: '策略与行级过滤',
@@ -305,6 +432,9 @@ export async function POST(req: Request) {
       },
       rowCount: maskedRows.length,
       columns: resultColumns,
+      metadataUsed,
+      chartSpec,
+      assumptionNote,
       sql: resolved.metric?.sqls?.tsql,
       sourceTable: resolved.metric?.domain,
       debugMeta: {
@@ -312,6 +442,7 @@ export async function POST(req: Request) {
         model: llmUsed ? llmModel : 'deterministic-sandbox',
         privacyMode: 'metadata_only',
         llmAttempts,
+        hiddenSkipped,
       },
     };
 

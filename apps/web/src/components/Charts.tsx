@@ -306,3 +306,196 @@ export function ForecastChart() {
     </div>
   );
 }
+
+const SERIES_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--warning)', 'var(--success)', 'var(--danger)'];
+
+export function DynamicDataChart({
+  spec,
+  rows,
+}: {
+  spec: {
+    kind: 'line' | 'bar' | 'pie' | 'scatter' | 'waterfall';
+    title: string;
+    xKey: string;
+    yKeys: Array<{ key: string; label: string }>;
+  };
+  rows: Array<Record<string, unknown>>;
+}) {
+  const [tip, setTip] = useState<TipState | null>(null);
+  if (!rows || rows.length === 0 || spec.yKeys.length === 0) {
+    return <div className="callout">当前结果暂无可绘图的数值列</div>;
+  }
+
+  const primaryY = spec.yKeys[0];
+  const values = rows.map((r) => Number(r[primaryY.key]) || 0);
+  const maxVal = Math.max(...values, 1);
+  const minVal = Math.min(...values, 0);
+  const span = Math.max(maxVal - minVal, 1);
+  const w = 560;
+  const h = 216;
+  const padL = 52;
+  const padR = 20;
+  const padT = 26;
+  const padB = 38;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+
+  if (spec.kind === 'pie') {
+    const posVals = values.map((v) => Math.max(0, v));
+    const total = posVals.reduce((a, b) => a + b, 0) || 1;
+    const cx = 130;
+    const cy = 108;
+    const radius = 78;
+    const pieSlices = rows.map((r, i) => {
+      const prevSum = posVals.slice(0, i).reduce((a, b) => a + b, 0);
+      const sAngle = -Math.PI / 2 + (prevSum / total) * Math.PI * 2;
+      const slice = (posVals[i] / total) * Math.PI * 2;
+      const eAngle = sAngle + slice;
+      const x1 = cx + radius * Math.cos(sAngle);
+      const y1 = cy + radius * Math.sin(sAngle);
+      const x2 = cx + radius * Math.cos(eAngle);
+      const y2 = cy + radius * Math.sin(eAngle);
+      const large = slice > Math.PI ? 1 : 0;
+      return {
+        d: `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} Z`,
+        label: String(r[spec.xKey] ?? ''),
+        pct: ((posVals[i] / total) * 100).toFixed(1),
+        val: posVals[i],
+      };
+    });
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 20 }}>
+        <Tooltip tip={tip} />
+        <svg viewBox="0 0 260 216" style={{ width: 220, height: 185 }} role="img" aria-label={spec.title}>
+          {pieSlices.map((s, i) => (
+            <path
+              key={i}
+              d={s.d}
+              fill={SERIES_COLORS[i % SERIES_COLORS.length]}
+              stroke="var(--card)"
+              strokeWidth={1.5}
+              style={{ cursor: 'pointer' }}
+              onMouseMove={(e) => setTip({ x: e.clientX, y: e.clientY, label: s.label, value: `${s.val} (${s.pct}%)` })}
+              onMouseLeave={() => setTip(null)}
+            />
+          ))}
+        </svg>
+        <div className="stack-sm" style={{ flex: 1, minWidth: 160 }}>
+          {rows.map((r, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: SERIES_COLORS[i % SERIES_COLORS.length] }} />
+                {String(r[spec.xKey] ?? '')}
+              </span>
+              <span className="tabular-nums" style={{ color: 'var(--fg-muted)' }}>
+                {posVals[i]} ({((posVals[i] / total) * 100).toFixed(1)}%)
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (spec.kind === 'scatter' && spec.yKeys.length >= 2) {
+    const y2 = spec.yKeys[1];
+    const xs = rows.map((r) => Number(r[primaryY.key]) || 0);
+    const ys = rows.map((r) => Number(r[y2.key]) || 0);
+    const xMax = Math.max(...xs, 1);
+    const yMax = Math.max(...ys, 1);
+    return (
+      <div style={{ width: '100%', overflowX: 'auto' }}>
+        <Tooltip tip={tip} />
+        <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', minWidth: 380, height: 'auto' }} role="img" aria-label={spec.title}>
+          <line x1={padL} y1={padT + ph} x2={w - padR} y2={padT + ph} stroke="var(--border)" />
+          <line x1={padL} y1={padT} x2={padL} y2={padT + ph} stroke="var(--border)" />
+          {rows.map((r, i) => {
+            const cx = padL + (xs[i] / xMax) * pw;
+            const cy = padT + ph - (ys[i] / yMax) * ph;
+            return (
+              <circle
+                key={i}
+                cx={cx}
+                cy={cy}
+                r={5.5}
+                fill={SERIES_COLORS[i % SERIES_COLORS.length]}
+                fillOpacity={0.85}
+                style={{ cursor: 'pointer' }}
+                onMouseMove={(e) =>
+                  setTip({ x: e.clientX, y: e.clientY, label: String(r[spec.xKey] ?? ''), value: `${primaryY.label}=${xs[i]}, ${y2.label}=${ys[i]}` })
+                }
+                onMouseLeave={() => setTip(null)}
+              />
+            );
+          })}
+          <text x={w / 2} y={h - 10} textAnchor="middle" fontSize={12} fill="var(--fg-muted)">{primaryY.label}</text>
+        </svg>
+      </div>
+    );
+  }
+
+  const step = pw / Math.max(rows.length, 1);
+  const yPos = (v: number) => padT + ph - ((v - minVal) / span) * ph;
+  const pts = rows.map((_, i) => `${padL + i * step + step / 2},${yPos(values[i])}`).join(' ');
+
+  return (
+    <div style={{ width: '100%', overflowX: 'auto' }}>
+      <Tooltip tip={tip} />
+      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', minWidth: 380, height: 'auto' }} role="img" aria-label={spec.title}>
+        <line x1={padL} y1={padT} x2={w - padR} y2={padT} stroke="var(--border-subtle)" strokeDasharray="3 3" />
+        <line x1={padL} y1={padT + ph / 2} x2={w - padR} y2={padT + ph / 2} stroke="var(--border-subtle)" strokeDasharray="3 3" />
+        <line x1={padL} y1={padT + ph} x2={w - padR} y2={padT + ph} stroke="var(--border)" />
+        <text x={padL - 8} y={padT + 4} textAnchor="end" fontSize={11} fill="var(--fg-muted)">{maxVal.toLocaleString()}</text>
+        <text x={padL - 8} y={padT + ph + 4} textAnchor="end" fontSize={11} fill="var(--fg-muted)">{minVal.toLocaleString()}</text>
+        {spec.kind === 'line' ? (
+          <polyline fill="none" stroke="var(--chart-1)" strokeWidth={2.5} strokeLinejoin="round" points={pts} />
+        ) : null}
+        {rows.map((r, i) => {
+          const cx = padL + i * step + step / 2;
+          const cy = yPos(values[i]);
+          const lbl = String(r[spec.xKey] ?? '').slice(0, 10);
+          if (spec.kind === 'line') {
+            return (
+              <g key={i}>
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={4.5}
+                  fill="var(--card)"
+                  stroke="var(--chart-1)"
+                  strokeWidth={2.5}
+                  style={{ cursor: 'pointer' }}
+                  onMouseMove={(e) => setTip({ x: e.clientX, y: e.clientY, label: String(r[spec.xKey] ?? ''), value: `${primaryY.label}: ${values[i]}` })}
+                  onMouseLeave={() => setTip(null)}
+                />
+                <text x={cx} y={h - 12} textAnchor="middle" fontSize={11} fill="var(--fg-muted)">{lbl}</text>
+              </g>
+            );
+          }
+          const bw = Math.min(44, Math.max(12, step - 12));
+          const bh = Math.max(4, padT + ph - cy);
+          return (
+            <g key={i}>
+              <rect
+                x={cx - bw / 2}
+                y={cy}
+                width={bw}
+                height={bh}
+                rx={4}
+                fill={spec.kind === 'waterfall' ? SERIES_COLORS[i % SERIES_COLORS.length] : 'var(--chart-1)'}
+                fillOpacity={0.86}
+                style={{ cursor: 'pointer' }}
+                onMouseMove={(e) => setTip({ x: e.clientX, y: e.clientY, label: String(r[spec.xKey] ?? ''), value: `${primaryY.label}: ${values[i]}` })}
+                onMouseLeave={() => setTip(null)}
+              />
+              <text x={cx} y={cy - 6} textAnchor="middle" fontSize={11} fill="var(--fg)" className="tabular-nums">
+                {values[i] >= 10000 ? `${(values[i] / 10000).toFixed(1)}w` : values[i]}
+              </text>
+              <text x={cx} y={h - 12} textAnchor="middle" fontSize={11} fill="var(--fg-muted)">{lbl}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}

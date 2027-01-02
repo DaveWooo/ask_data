@@ -1,14 +1,19 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_STATE, ROLE_META } from '@/data/seed';
 import type {
   AskDataState,
+  BusinessDoc,
   ChatTurn,
+  DynamicChartSpec,
   FieldMeta,
+  MetadataUsedSummary,
   ModalPayload,
   PersonaVariant,
   Role,
+  ShareScope,
+  SkillItem,
   SqlDialect,
   ThinkMode,
 } from '@/types/askdata';
@@ -29,7 +34,8 @@ interface AskDataContextValue {
   resetDemo: () => void;
   setThinkMode: (mode: ThinkMode) => void;
   setSelectedDialect: (d: SqlDialect) => void;
-  createChat: (question: string, skill?: string | null, memberId?: string | null) => Promise<string>;
+  createChat: (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null) => Promise<string>;
+  refreshMetaState: () => Promise<void>;
   rateChat: (chatId: string, val: 'up' | 'down', comment?: string) => void;
   saveChatToTable: (chatId: string) => string | null;
   addChatToDashboard: (chatId: string) => void;
@@ -46,11 +52,14 @@ interface AskDataContextValue {
   bindSkillToAgent: (agentId: string, skillId: string) => void;
   updateAgentSources: (agentId: string, dsIds: string[]) => void;
   updateAgentText: (agentId: string, field: 'domainKnowledge' | 'preference', val: string) => void;
+  updateAgentShare: (agentId: string, shareScope: ShareScope, sharedMembers?: string[]) => void;
   saveDoc: (docId: string, content: string) => void;
-  addDoc: () => string;
+  updateDocMeta: (docId: string, patch: Partial<Pick<BusinessDoc, 'title' | 'description' | 'keywords' | 'content'>>) => void;
+  addDoc: (agentId?: string) => string;
   runEval: () => void;
   toggleFeedbackStatus: (id: string) => void;
   updateSkillPrompt: (id: string, prompt: string) => void;
+  updateSkillMeta: (id: string, patch: Partial<Pick<SkillItem, 'name' | 'desc' | 'prompt' | 'scope' | 'tag'>>) => void;
   createSkill: (name: string, desc: string) => string;
   toggleAutomation: (id: string) => void;
   createAutomation: (name: string, cron: string, kind: 'schedule' | 'monitor') => string;
@@ -100,6 +109,7 @@ function nowStr() {
 export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AskDataState>(INITIAL_STATE);
   const [hydrated, setHydrated] = useState(false);
+  const serverHydratedRef = useRef(false);
   const [sessionMemberId, setSessionMemberId] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalPayload | null>(null);
@@ -129,6 +139,71 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
       // Ignore quota errors
     }
   }, [state, hydrated]);
+
+  const refreshMetaState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/workbench', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as { ok?: boolean; state?: Partial<AskDataState> };
+      if (json.ok && json.state) {
+        const s = json.state;
+        setState((prev) => ({
+          ...prev,
+          ...(Array.isArray(s.dataSources) ? { dataSources: s.dataSources } : {}),
+          ...(s.tableMeta ? { tableMeta: s.tableMeta } : {}),
+          ...(Array.isArray(s.metrics) ? { metrics: s.metrics } : {}),
+          ...(Array.isArray(s.agents) ? { agents: s.agents } : {}),
+          ...(Array.isArray(s.skills) ? { skills: s.skills } : {}),
+          ...(Array.isArray(s.docs) ? { docs: s.docs } : {}),
+          ...(Array.isArray(s.auditLogs) ? { auditLogs: s.auditLogs } : {}),
+          ...(Array.isArray(s.feedbacks) ? { feedbacks: s.feedbacks } : {}),
+        }));
+      }
+    } catch {
+      // Offline graceful fallback
+    } finally {
+      serverHydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = window.setTimeout(() => {
+      void refreshMetaState();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, refreshMetaState]);
+
+  useEffect(() => {
+    if (!hydrated || !serverHydratedRef.current) return;
+    const t = window.setTimeout(() => {
+      void fetch('/api/workbench', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataSources: state.dataSources,
+          tableMeta: state.tableMeta,
+          metrics: state.metrics,
+          agents: state.agents,
+          skills: state.skills,
+          docs: state.docs,
+          auditLogs: state.auditLogs,
+          feedbacks: state.feedbacks,
+        }),
+      }).catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [
+    hydrated,
+    state.dataSources,
+    state.tableMeta,
+    state.metrics,
+    state.agents,
+    state.skills,
+    state.docs,
+    state.auditLogs,
+    state.feedbacks,
+  ]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -188,6 +263,11 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const resetDemo = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     setState(INITIAL_STATE);
+    void fetch('/api/workbench', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset' }),
+    }).catch(() => {});
     showToast('已重置演示数据');
   }, [showToast]);
 
@@ -195,7 +275,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const setSelectedDialect = useCallback((selectedDialect: SqlDialect) => setState((p) => ({ ...p, selectedDialect })), []);
 
   const createChat = useCallback(
-    async (question: string, skill?: string | null, memberId?: string | null): Promise<string> => {
+    async (question: string, skill?: string | null, memberId?: string | null, agentId?: string | null): Promise<string> => {
       const q = question.trim() || '华东大区上月商机赢单率环比变化如何？';
       const id = `c_${Date.now()}`;
       const matchedMetric = state.metrics.find((m) =>
@@ -221,6 +301,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
       let resultRows: Array<Array<string | number | null>> | undefined;
       let resultNote: string | undefined;
       let rowCount: number | undefined;
+      let chartSpec: DynamicChartSpec | null | undefined;
+      let metadataUsed: MetadataUsedSummary | undefined;
+      let clarifyOptions: string[] | undefined;
+      let assumptionNote: string | undefined;
       let traceSteps = [
         { name: '语义与指标检索', ms: '160ms', detail: `命中指标「${matchedMetric.name}」` },
         {
@@ -265,6 +349,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             // 指标开放权限由服务端权威判定，这里仅传标识
             metricOpen: true,
             skill: skill || null,
+            ...(agentId ? { agentId } : {}),
             // 指定成员身份提问时，由其数据角色与角色变量决定 RLS（服务端权威）
             ...(memberId ? { memberId } : {}),
             ...(liveConnectionId && liveTables.length > 0
@@ -282,6 +367,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             data?: { columns?: string[]; rows?: Array<Array<string | number | null>>; rowCount?: number };
             resultNote?: string;
             rowCount?: number;
+            chartSpec?: DynamicChartSpec | null;
+            metadataUsed?: MetadataUsedSummary;
+            clarifyOptions?: string[];
+            assumptionNote?: string;
           };
           blocked = !!data.blocked;
           if (data.summary) summary = data.summary;
@@ -291,6 +380,10 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
           else if (Array.isArray(data.data?.columns)) resultColumns = data.data.columns;
           if (Array.isArray(data.data?.rows)) resultRows = data.data.rows;
           if (typeof data.resultNote === 'string') resultNote = data.resultNote;
+          if (data.chartSpec !== undefined) chartSpec = data.chartSpec;
+          if (data.metadataUsed) metadataUsed = data.metadataUsed;
+          if (Array.isArray(data.clarifyOptions)) clarifyOptions = data.clarifyOptions;
+          if (typeof data.assumptionNote === 'string') assumptionNote = data.assumptionNote;
           rowCount =
             typeof data.rowCount === 'number'
               ? data.rowCount
@@ -325,6 +418,11 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         resultRows,
         resultNote,
         rowCount,
+        ...(agentId ? { agentId } : {}),
+        ...(chartSpec !== undefined ? { chartSpec } : {}),
+        ...(metadataUsed ? { metadataUsed } : {}),
+        ...(clarifyOptions ? { clarifyOptions } : {}),
+        ...(assumptionNote ? { assumptionNote } : {}),
       };
 
       setState((prev) => ({
@@ -648,6 +746,20 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const updateAgentShare = useCallback(
+    (agentId: string, shareScope: ShareScope, sharedMembers?: string[]) => {
+      const scopeLabel = shareScope === 'private' ? '仅自己可见' : shareScope === 'members' ? '指定成员可见' : '项目内全员可见';
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId ? { ...a, shareScope, scopeLabel, ...(sharedMembers ? { sharedMembers } : {}) } : a
+        ),
+      }));
+      showToast(`已更新共享范围：${scopeLabel}`);
+    },
+    [showToast]
+  );
+
   const saveDoc = useCallback(
     (docId: string, content: string) => {
       setState((prev) => ({
@@ -659,13 +771,33 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const addDoc = useCallback((): string => {
+  const updateDocMeta = useCallback(
+    (docId: string, patch: Partial<Pick<BusinessDoc, 'title' | 'description' | 'keywords' | 'content'>>) => {
+      setState((prev) => ({
+        ...prev,
+        docs: prev.docs.map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                ...patch,
+                ...(patch.title !== undefined ? { title: patch.title.slice(0, 255) } : {}),
+                updated: nowStr(),
+              }
+            : d
+        ),
+      }));
+    },
+    []
+  );
+
+  const addDoc = useCallback((agentId?: string): string => {
     const id = `d_${Date.now()}`;
     setState((prev) => ({
       ...prev,
       docs: [
         {
           id,
+          ...(agentId ? { agentId } : {}),
           title: `新建业务口径文档_${prev.docs.length + 1}.md`,
           updated: nowStr(),
           content: '# 业务规则说明\n在此填写数据库结构之外的术语定义、枚举映射与排除条件。',
@@ -726,6 +858,17 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         skills: prev.skills.map((s) => (s.id === id ? { ...s, prompt, updated: '刚刚' } : s)),
       }));
       showToast('已保存技能指令');
+    },
+    [showToast]
+  );
+
+  const updateSkillMeta = useCallback(
+    (id: string, patch: Partial<Pick<SkillItem, 'name' | 'desc' | 'prompt' | 'scope' | 'tag'>>) => {
+      setState((prev) => ({
+        ...prev,
+        skills: prev.skills.map((s) => (s.id === id ? { ...s, ...patch, updated: '刚刚' } : s)),
+      }));
+      showToast('已保存技能配置');
     },
     [showToast]
   );
@@ -1367,6 +1510,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         setThinkMode,
         setSelectedDialect,
         createChat,
+        refreshMetaState,
         rateChat,
         saveChatToTable,
         addChatToDashboard,
@@ -1383,11 +1527,14 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         bindSkillToAgent,
         updateAgentSources,
         updateAgentText,
+        updateAgentShare,
         saveDoc,
+        updateDocMeta,
         addDoc,
         runEval,
         toggleFeedbackStatus,
         updateSkillPrompt,
+        updateSkillMeta,
         createSkill,
         toggleAutomation,
         createAutomation,

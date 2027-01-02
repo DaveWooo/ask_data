@@ -1022,7 +1022,7 @@
             <!-- Collapsible 3-step Execution Trace -->
             <div class="rounded-xl border border-[var(--card-border)] bg-[var(--content)]/50 overflow-hidden text-xs">
               <button onclick="state.traceExpanded=!state.traceExpanded;renderMain()" class="w-full px-3.5 py-2 flex items-center justify-between hover:bg-[var(--content)] transition">
-                <span class="font-medium text-[var(--foreground)]">执行过程追溯（${blocked?'已在权限层拦截':'3 步校验通过 · 零明细行出域'}）</span>
+                <span class="font-medium text-[var(--foreground)]">执行过程追溯（${blocked?'已在权限层拦截':'实时读取元数据与值索引 · 3 步校验通过 · 零明细行出域'}）</span>
                 <span class="text-[var(--muted-foreground)]">${state.traceExpanded?'收起':'展开'}</span>
               </button>
               ${state.traceExpanded ? `<div class="px-3.5 pb-3 pt-1 space-y-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)]">
@@ -1402,7 +1402,7 @@
             ${state.skills.map(sk=>`<button onclick="state.selectedSkillId='${sk.id}';renderMain()" class="w-full text-left p-2.5 rounded-xl transition-colors ${state.selectedSkillId===sk.id?'bg-[var(--content)]':'hover:bg-[var(--content)]/60'}"><div class="text-xs font-semibold flex items-center gap-1.5">${icons.wand}${esc(sk.name)}</div><div class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">${esc(sk.desc)}</div></button>`).join('')}
           </div>
           <div class="md:col-span-8 p-6 flex flex-col justify-start">
-            ${sel ? `<div class="space-y-4 max-w-[560px]"><h2 class="text-base font-semibold">${esc(sel.name)}</h2><p class="text-xs text-[var(--muted-foreground)]">${esc(sel.desc)}</p><textarea rows="7" class="w-full rounded-xl border border-[var(--border)] bg-[var(--content)] p-3.5 text-xs leading-relaxed">${esc(sel.prompt)}</textarea><button onclick="showToast('已保存技能指令')" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium">保存指令</button></div>`
+            ${sel ? `<div class="space-y-4 max-w-[560px]"><div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-base font-semibold">${esc(sel.name)}</h2><span class="px-2 py-0.5 rounded-full bg-[var(--content)] text-[11px] text-[var(--muted-foreground)]">适用范围：${esc(sel.tag || '对话和看板')}</span></div><p class="text-xs text-[var(--muted-foreground)]">${esc(sel.desc)}</p><textarea rows="7" class="w-full rounded-xl border border-[var(--border)] bg-[var(--content)] p-3.5 text-xs leading-relaxed">${esc(sel.prompt)}</textarea><div class="flex flex-wrap items-center gap-2"><button onclick="showToast('已保存技能指令')" class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium">保存指令</button><button onclick="showToast('已结合挂载智能体发起对话打磨（需先挂载至智能体）')" class="px-3.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs">对话打磨</button></div></div>`
               : `<div class="text-center space-y-2 m-auto py-16"><div class="w-12 h-12 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto">${icons.wand}</div><div class="text-sm font-semibold">选择一个技能</div><p class="text-xs text-[var(--muted-foreground)]">从左侧选择技能，即可查看并编辑完整指令。</p></div>`}
           </div>
         </div>
@@ -1778,7 +1778,7 @@
 
       return `<div class="space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-1"><h1 class="text-xl font-semibold">数据源与语义准备</h1><p class="text-xs text-[var(--muted-foreground)]">添加数据来源以同步原始表结构与血缘关系，并支持只读数据查询与 ChatBI 问数</p></div>
+          <div class="space-y-1"><div class="flex flex-wrap items-center gap-2"><h1 class="text-xl font-semibold">数据源与语义准备</h1><span class="px-2 py-0.5 rounded-full bg-[var(--success)]/12 text-[var(--success)] text-[11px]">AES-256 凭据加密持久化</span></div><p class="text-xs text-[var(--muted-foreground)]">添加数据来源以同步原始表结构与血缘关系，并支持只读数据查询与 ChatBI 问数</p></div>
           <div class="flex flex-wrap items-center gap-2">
             ${subTabs}
             <button onclick="openDsWizard(1)" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium inline-flex items-center gap-1">${icons.plus}<span>添加数据源</span></button>
@@ -1820,7 +1820,8 @@
             <button onclick="goPage('datasources','settings')" class="inline-flex items-center gap-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]">${icons.chevronLeft}<span>所有数据源</span></button>
             <h1 class="text-xl font-semibold">表与字段语义、隐藏脱敏与 AI 索引</h1>
           </div>
-          <div class="flex gap-2 text-xs">
+          <div class="flex flex-wrap gap-2 text-xs">
+            <button onclick="showToast('已执行无损单表重同步（保留人工备注、脱敏与隐藏配置）')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--content)]">单表重同步（保留人工备注）</button>
             <button onclick="showToast('已开始重建字段语义向量 Embedding')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--content)]">重建 Embedding</button>
             <button onclick="showToast('已构建 Value Index：支持简称精确匹配数据库全称')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">构建 Value Index</button>
           </div>

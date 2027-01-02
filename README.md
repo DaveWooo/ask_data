@@ -76,6 +76,13 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.19.0 — 工作台元数据服务端持久化、元数据驱动问数闭环与技能/智能体全生命周期
+- **统一工作台服务端持久化与采集表落盘**（[workbenchStore.ts](apps/web/src/lib/workbenchStore.ts)、[/api/workbench](apps/web/src/app/api/workbench/route.ts)、[/api/collections](apps/web/src/app/api/collections/route.ts)）：基于既有 `.askdata` 原子持久化体系（`persistence.ts`），把数据源、表字段语义、指标开放开关、智能体、技能、业务文档、审计日志、反馈与采集表统一持久化到服务端 `workbench.json` / `collections.json`；内置 SQL Server 与 MySQL 双引擎元数据 DDL 构建器（`buildMetaSchemaDdl`）、三层备注优先级合并（`人工 > 库注释 > AI`，≤255 字符）、无损单表重同步（保留人工备注、脱敏、隐藏与 Value Index）、以及被智能体引用时安全删库拦截（`DATASOURCE_IN_USE` / HTTP 409）。
+- **元数据感知问数与动态图表**（[/api/ask](apps/web/src/app/api/ask/route.ts)、[Charts.tsx](apps/web/src/components/Charts.tsx)、[/chat/[id]](apps/web/src/app/chat/%5Bid%5D/page.tsx)）：在完整保留 `v0.17–v0.18` 成员会话令牌权威校验与 `liveAsk` 真实 SQL 执行的前提下，服务端直接读取 `workbenchStore` 中的指标开放开关、非隐藏字段、`sampleValues` 值索引、业务文档关键词、智能体数据源绑定（空绑库拦截 `AGENT_NO_DATASOURCE`）与能力开关（`clarify` 主动澄清 / `chart` 开关控制 `chartSpec`）；新增 `DynamicDataChart`（`line`/`bar`/`pie`/`scatter`/`waterfall`），对话页支持元数据引用条、按 `chartSpec` 显隐图表页签及分析师「收入训练集 / 提取为技能」快捷按钮。
+- **技能全生命周期与智能体协同治理**（[skillEngine.ts](apps/web/src/lib/skillEngine.ts)、[/api/skills/assist](apps/web/src/app/api/skills/assist/route.ts)、[/skills](apps/web/src/app/skills/page.tsx)、[/dashboard](apps/web/src/app/dashboard/page.tsx)、[/agents/[id]](apps/web/src/app/agents/%5Bid%5D/page.tsx)）：内置 11 套 AskTable 结构化官方技能模板，支持 `scope`（`both`/`chat`/`dashboard`）隔离；从对话/看板提炼技能时自动剥离具体数值、日期、大区与个人 RLS 条件，强校验来源对话已绑定智能体（`CHAT_NOT_BOUND_TO_AGENT`）及对话打磨前必须挂载智能体（`SKILL_NOT_MOUNTED`）；智能体详情新增共享范围（`shareScope`）、业务文档 `title`/`description`/`keywords` 失焦自动保存、审计日志筛选与运行内检索、以及反馈跳转溯源对话、正向一键收入 `/api/training` 与负向 3 个改进快捷项。
+- **GitHub Pages 静态原型同步**（[docs/prototype/index.html](docs/prototype/index.html)）：同步上线「实时读取元数据与值索引」追溯标注、技能「适用范围 / 对话打磨」及数据源「AES-256 凭据加密持久化 / 单表重同步（保留人工备注）」入口，保持零点击抖动。
+- **单元测试**：新增 `apps/web/src/__tests__/v19WorkbenchSkillsAndAgents.test.ts`（覆盖服务端持久化与三层备注合并、安全删库、`/api/ask` 读取工作台元数据与能力开关、11 官方技能模板与提炼/打磨规则，共 20 个 Vitest 测试文件）。
+
 ### v0.18.0 — 成员身份与会话绑定（成员访问令牌）
 - **成员访问令牌 (`memberToken.ts` + `/api/members/token`)**：为成员签发绑定身份的令牌（格式 `.mt_v1.<成员id>.<随机盐>.<签名>`），每次签发轮换 salt 使旧令牌立即失效；支持吊销；校验同时核对 HMAC 签名与成员侧 salt。
 - **登录支持成员令牌 (`/api/auth/login`)**：`{ memberToken }` 登录后签发的会话 Cookie 为携带成员身份的 `v2` 令牌（`v2.<过期>.<成员id>.<签名>`），仍兼容旧版 `v1` 令牌；登录页新增「成员访问令牌」输入框。

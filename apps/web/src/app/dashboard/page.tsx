@@ -49,8 +49,8 @@ function DashboardContent() {
     setDashboardRefreshFreq,
     setReportTemplate,
     sendDashboardCopilot,
-    extractDashboardSkill,
     refreshSavedTable,
+    refreshMetaState,
     openModal,
     showToast,
   } = useAskData();
@@ -58,6 +58,27 @@ function DashboardContent() {
   const [tab, setTab] = useState<'dashboard' | 'tables'>(initialTab);
   const [copilotOpen, setCopilotOpen] = useState(true);
   const [copilotInput, setCopilotInput] = useState('');
+
+  const handleExtractDashboardSkill = async () => {
+    try {
+      const res = await fetch('/api/skills/assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'extract_from_dashboard',
+          template: state.reportTemplate,
+          widgetTitles: state.dashboardWidgets.map((w) => w.title),
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; skill?: { name: string } };
+      if (json.ok) {
+        await refreshMetaState();
+        showToast(`已从当前看板提炼技能「${json.skill?.name || ''}」（不含具体数值与个人权限）`);
+      }
+    } catch {
+      showToast('提炼技能失败');
+    }
+  };
 
   const handleExportWidgetCsv = (title: string) => {
     const csv = `指标,数值,备注\n${title},28.4%,数据来自 AskData 沙箱脱敏聚合 JSON\n`;
@@ -133,7 +154,7 @@ function DashboardContent() {
           <button type="button" className="btn btn-sm" onClick={() => void handleExportReport('html')}>
             <IconDownload size={13} />导出 HTML / PDF
           </button>
-          <button type="button" className="btn btn-sm" onClick={extractDashboardSkill}>
+          <button type="button" className="btn btn-sm" onClick={() => void handleExtractDashboardSkill()}>
             <IconWand size={13} />提炼技能
           </button>
           <button
@@ -286,6 +307,22 @@ function DashboardContent() {
                     {msg.text}
                   </div>
                 ))}
+              </div>
+              <div className="row-wrap" style={{ gap: 4 }}>
+                {state.skills
+                  .filter((sk) => sk.scope !== 'chat')
+                  .slice(0, 4)
+                  .map((sk) => (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      className="chip-btn"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => setCopilotInput((prev) => `${prev ? `${prev} ` : ''}/${sk.name} `)}
+                    >
+                      /{sk.name}
+                    </button>
+                  ))}
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <input

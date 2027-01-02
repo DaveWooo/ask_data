@@ -1,19 +1,141 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
-import { IconPlus, IconSave, IconWand } from '@/components/Icons';
+import type { SkillScope } from '@/types/askdata';
+import { IconPlus, IconSave, IconSparkles, IconWand } from '@/components/Icons';
+
+interface TemplateItem {
+  id: string;
+  name: string;
+  desc: string;
+  scope: SkillScope;
+  prompt: string;
+}
+
+function buildClonedSkillId(tplId: string, existingIds: string[]): string {
+  let n = existingIds.length + 1;
+  while (existingIds.includes(`sk_${tplId}_${n}`)) {
+    n += 1;
+  }
+  return `sk_${tplId}_${n}`;
+}
 
 export default function SkillsPage() {
-  const { state, updateSkillPrompt, openModal } = useAskData();
+  const { state, updateSkillMeta, refreshMetaState, openModal, showToast } = useAskData();
   const [selectedId, setSelectedId] = useState<string>(state.skills[0]?.id || '');
   const active = state.skills.find((s) => s.id === selectedId) || state.skills[0];
-  const [draft, setDraft] = useState<string>(active?.prompt || '');
+
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [descDraft, setDescDraft] = useState<string | null>(null);
+  const [promptDraft, setPromptDraft] = useState<string | null>(null);
+  const [polishInstruction, setPolishInstruction] = useState('');
+  const [polishing, setPolishing] = useState(false);
+  const [polishError, setPolishError] = useState<string | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [templates, setTemplates] = useState<TemplateItem[]>([]);
+
+  const mountedAgents = useMemo(
+    () => (active ? state.agents.filter((a) => a.skills.includes(active.id)) : []),
+    [state.agents, active]
+  );
+
+  const shownName = nameDraft !== null ? nameDraft : active?.name || '';
+  const shownDesc = descDraft !== null ? descDraft : active?.desc || '';
+  const shownPrompt = promptDraft !== null ? promptDraft : active?.prompt || '';
+  const shownScope: SkillScope = active?.scope || 'both';
 
   const handleSelect = (id: string) => {
     setSelectedId(id);
-    const found = state.skills.find((s) => s.id === id);
-    setDraft(found?.prompt || '');
+    setNameDraft(null);
+    setDescDraft(null);
+    setPromptDraft(null);
+    setPolishError(null);
+  };
+
+  const handleSave = () => {
+    if (!active) return;
+    updateSkillMeta(active.id, {
+      name: shownName.trim() || active.name,
+      desc: shownDesc.trim() || active.desc,
+      prompt: shownPrompt,
+    });
+    setNameDraft(null);
+    setDescDraft(null);
+    setPromptDraft(null);
+  };
+
+  const handleLoadTemplates = async () => {
+    setTemplateOpen((v) => !v);
+    if (templates.length > 0) return;
+    try {
+      const res = await fetch('/api/skills/assist');
+      const json = (await res.json()) as { ok?: boolean; templates?: TemplateItem[] };
+      if (json.ok && Array.isArray(json.templates)) setTemplates(json.templates);
+    } catch {
+      showToast('加载模板失败');
+    }
+  };
+
+  const handleCloneTemplate = async (tpl: TemplateItem) => {
+    const nextSkill = {
+      id: buildClonedSkillId(tpl.id, state.skills.map((s) => s.id)),
+      name: `${tpl.name}（副本）`,
+      tag: tpl.scope === 'chat' ? '仅对话' : tpl.scope === 'dashboard' ? '仅看板' : '对话和看板',
+      scope: tpl.scope,
+      owner: '林致远',
+      isTemplate: false,
+      updated: '刚刚',
+      desc: tpl.desc,
+      prompt: tpl.prompt,
+    };
+    try {
+      await fetch('/api/workbench', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skills: [nextSkill, ...state.skills] }),
+      });
+      await refreshMetaState();
+      setSelectedId(nextSkill.id);
+      setNameDraft(null);
+      setDescDraft(null);
+      setPromptDraft(null);
+      setTemplateOpen(false);
+      showToast(`已从模板「${tpl.name}」创建独立副本`);
+    } catch {
+      showToast('从模板新建失败');
+    }
+  };
+
+  const handlePolish = async () => {
+    if (!active) return;
+    setPolishError(null);
+    setPolishing(true);
+    try {
+      const res = await fetch('/api/skills/assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'polish_skill',
+          skillId: active.id,
+          instruction: polishInstruction,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string; message?: string; skill?: { prompt: string } };
+      if (!json.ok) {
+        setPolishError(json.error || '打磨失败');
+        return;
+      }
+      setPolishInstruction('');
+      setPromptDraft(null);
+      await refreshMetaState();
+      showToast(json.message || '技能已打磨并保存');
+    } catch {
+      setPolishError('请求技能打磨接口失败');
+    } finally {
+      setPolishing(false);
+    }
   };
 
   return (
@@ -21,12 +143,39 @@ export default function SkillsPage() {
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="page-title">CRM 分析技能库</h1>
-          <p className="page-subtitle">在首页输入框输入 / 即可挂载任意技能，统一分析框架与本地 Python 沙箱算子</p>
+          <p className="page-subtitle">
+            支持 11 项官方结构化模板、适用范围控制（对话 / 看板）与挂载智能体后的对话式打磨
+          </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => openModal({ type: 'create_skill' })}>
-          <IconPlus size={14} />创建技能
-        </button>
+        <div className="row-wrap">
+          <button type="button" className="btn" onClick={() => void handleLoadTemplates()}>
+            <IconSparkles size={14} />从模板新建 (11 项)
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => openModal({ type: 'create_skill' })}>
+            <IconPlus size={14} />空白新建
+          </button>
+        </div>
       </div>
+
+      {templateOpen && (
+        <div className="card stack-sm">
+          <div style={{ fontWeight: 600, fontSize: 13 }}>选择官方模板创建副本（修改副本不影响原模板）</div>
+          <div className="grid-3">
+            {templates.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="card card-interactive"
+                style={{ textAlign: 'left', padding: 12 }}
+                onClick={() => void handleCloneTemplate(tpl)}
+              >
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{tpl.name}</div>
+                <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 4 }}>{tpl.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="split-master-detail">
         <div className="split-left">
@@ -42,37 +191,103 @@ export default function SkillsPage() {
                 <span style={{ fontWeight: 600, color: 'var(--fg)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <IconWand size={13} />{sk.name}
                 </span>
-                <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{sk.updated}</span>
+                <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{sk.tag}</span>
               </div>
               <span style={{ fontSize: 12, color: 'var(--fg-muted)', whiteSpace: 'normal', lineHeight: 1.4 }}>{sk.desc}</span>
             </button>
           ))}
         </div>
+
         <div className="split-right" style={{ justifyContent: 'flex-start', gap: 14 }}>
           {active && (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>{active.name}</h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--fg-muted)' }}>{active.desc}</p>
+              <div className="grid-2">
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>技能名称</label>
+                  <input className="input" value={shownName} onChange={(e) => setNameDraft(e.target.value)} />
                 </div>
-                <span className="badge badge-primary">{active.tag}</span>
+                <div className="stack-sm">
+                  <label style={{ fontSize: 12, fontWeight: 600 }}>适用范围</label>
+                  <div className="segmented" style={{ width: 'fit-content' }}>
+                    {(
+                      [
+                        { key: 'both', label: '对话和看板' },
+                        { key: 'chat', label: '仅对话' },
+                        { key: 'dashboard', label: '仅看板' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        className={`seg-btn ${shownScope === opt.key ? 'active' : ''}`}
+                        onClick={() => updateSkillMeta(active.id, { scope: opt.key })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               <div className="stack-sm">
-                <label style={{ fontSize: 12, fontWeight: 600 }}>技能指令与沙箱约束 Prompt</label>
+                <label style={{ fontSize: 12, fontWeight: 600 }}>何时使用描述（供智能体自动判断触发）</label>
+                <input
+                  className="input"
+                  value={shownDesc}
+                  onChange={(e) => setDescDraft(e.target.value)}
+                  placeholder="例如：每周一生成销售漏斗周报并定位下降原因时使用"
+                />
+              </div>
+
+              <div className="stack-sm">
+                <label style={{ fontSize: 12, fontWeight: 600 }}>技能指令内容（## 用途 / ## 步骤 / ## 口径 / ## 输出）</label>
                 <textarea
                   className="textarea mono"
-                  rows={10}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  rows={9}
+                  value={shownPrompt}
+                  onChange={(e) => setPromptDraft(e.target.value)}
                 />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button type="button" className="btn btn-primary" onClick={() => updateSkillPrompt(active.id, draft)}>
-                  <IconSave size={14} />保存技能指令
+                <button type="button" className="btn btn-primary" onClick={handleSave}>
+                  <IconSave size={14} />保存技能配置
                 </button>
+              </div>
+
+              {/* AskTable Dialog Polish Card */}
+              <div className="card stack-sm" style={{ background: 'var(--surface)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>通过对话打磨技能</div>
+                  <div className="row-wrap">
+                    {mountedAgents.length > 0 ? (
+                      mountedAgents.map((ag) => (
+                        <Link key={ag.id} href={`/agents/${ag.id}`} className="badge badge-primary">
+                          已挂载：{ag.name}
+                        </Link>
+                      ))
+                    ) : (
+                      <span className="badge badge-warning">未挂载智能体（挂载后可用）</span>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input"
+                    value={polishInstruction}
+                    onChange={(e) => setPolishInstruction(e.target.value)}
+                    placeholder="例如：输出前增加 Top 3 标杆团队对比，金额单位统一为万元"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={polishing}
+                    onClick={() => void handlePolish()}
+                  >
+                    <IconSparkles size={13} />{polishing ? '打磨中...' : '打磨补充'}
+                  </button>
+                </div>
+                {polishError && <div className="callout callout-warning" style={{ fontSize: 12 }}>{polishError}</div>}
               </div>
             </>
           )}
