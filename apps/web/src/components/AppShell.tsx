@@ -45,6 +45,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { state, toast, setRole, toggleTheme, resetDemo, showToast, openModal } = useAskData();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/auth/status')
+      .then((r) => r.json())
+      .then((json: { required?: boolean }) => setAuthRequired(Boolean(json.required)))
+      .catch(() => setAuthRequired(false));
+  }, []);
 
   // 登录页独立渲染（不含侧栏与顶部栏）
   const isLoginPage = pathname === '/login';
@@ -351,28 +359,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <IconSave /><span>导入项目配置</span>
               </button>
             )}
-            <button
-              type="button"
-              className="menu-item"
-              onClick={async () => {
-                setPopoverOpen(false);
-                try {
-                  await fetch('/api/auth/logout', { method: 'POST' });
-                } catch {
-                  // ignore
-                }
-                router.replace('/login');
-                router.refresh();
-              }}
-            >
-              <IconLock /><span>退出登录</span>
-            </button>
+            {authRequired && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={async () => {
+                  setPopoverOpen(false);
+                  try {
+                    await fetch('/api/auth/logout', { method: 'POST' });
+                  } catch {
+                    // ignore
+                  }
+                  router.replace('/login');
+                  router.refresh();
+                }}
+              >
+                <IconLock /><span>退出登录</span>
+              </button>
+            )}
             <button type="button" className="menu-item" onClick={() => { resetDemo(); setPopoverOpen(false); router.push('/'); }}>
               <IconRotate /><span>重置演示数据</span>
             </button>
             <div className="menu-divider" />
             <div style={{ padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--fg-muted)' }}>
-              <span className="mono">v1.0.0-mvp</span>
+              <span className="mono">v0.16.0</span>
               <IconCopy size={13} />
             </div>
           </div>

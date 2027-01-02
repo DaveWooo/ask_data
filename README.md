@@ -22,7 +22,7 @@
 
 ## Web 工作台源码 (`apps/web`)
 
-已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成与 v3 交互原型对应的全套 17 个页面、5 个 API Route 以及四大核心业务引擎（**默认端口 `8086`**）：
+已基于 Next.js 16（App Router + TypeScript + Vanilla CSS）完成与 v3 交互原型对应的 21 个页面、29 个 API Route 以及核心业务引擎（**默认端口 `8086`**）：
 
 - **工作台页面**：`/`（欢迎使用）、`/chat/[id]`（对话问数与 `/results` 工具栏）、`/agents` 与 `/agents/[id]`（6 个完整页签，含实时评测基准）、`/dashboard`（看板 Copilot 与全部数据表）、`/canvas`（分析师 3 列 DAG 分析画卷）、`/skills`（11 项 CRM 分析技能）、`/automations`（定时任务与异动监控）。
 - **治理与设置页面**：`/settings/datasources` 与 `/settings/datasources/[id]`、`/settings/metrics` 与 `/settings/metrics/[id]`（三方言 SQL、逐个开放开关与 GitOps YAML 同步/导出）、`/settings/models`（DeepSeek / OpenAI / 内网 vLLM 路由）、`/settings/members`、`/settings/roles`、`/settings/policies` 与 `/settings/policies/[id]`（括号防 `OR` 绕过 RLS 预览）。

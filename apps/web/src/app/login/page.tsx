@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 function LoginForm() {
@@ -10,6 +10,25 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // 未启用访问口令或会话已有效时，直接回到目标页面
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/status')
+      .then((r) => r.json())
+      .then((json: { required?: boolean; authenticated?: boolean }) => {
+        if (cancelled) return;
+        if (!json.required || json.authenticated) {
+          router.replace(next.startsWith('/') ? next : '/');
+        }
+      })
+      .catch(() => {
+        // ignore: 保留登录表单
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [next, router]);
 
   const submit = async () => {
     setBusy(true);
