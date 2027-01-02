@@ -287,7 +287,9 @@ describe('v0.19.0 workbench persistence, metadata-aware /api/ask & skills lifecy
     };
     expect(tplJson.ok).toBe(true);
     expect(tplJson.templates.length).toBe(11);
-    expect(tplJson.templates.every((t) => t.prompt.includes('## 用途') && t.prompt.includes('## 步骤'))).toBe(true);
+    expect(
+      tplJson.templates.every((t) => (t.prompt.includes('## 用途') && t.prompt.includes('## 步骤')) || (t.prompt.startsWith('你是') && t.prompt.includes('1. **')))
+    ).toBe(true);
 
     // Reject unbound chat extraction
     const badRes = await skillPost(

@@ -59,6 +59,7 @@ interface AskDataContextValue {
   createAgent: (key: PersonaVariant | 'blank', name: string, desc: string) => string;
   toggleAgentCap: (agentId: string, cap: 'python' | 'chart' | 'clarify' | 'zeroRow') => void;
   bindSkillToAgent: (agentId: string, skillId: string) => void;
+  unbindSkillFromAgent: (agentId: string, skillId: string) => void;
   updateAgentSources: (agentId: string, dsIds: string[]) => void;
   updateAgentText: (agentId: string, field: 'domainKnowledge' | 'preference', val: string) => void;
   updateAgentShare: (agentId: string, shareScope: ShareScope, sharedMembers?: string[]) => void;
@@ -749,6 +750,19 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
       showToast('已挂载分析技能');
+    },
+    [showToast]
+  );
+
+  const unbindSkillFromAgent = useCallback(
+    (agentId: string, skillId: string) => {
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId ? { ...a, skills: a.skills.filter((id) => id !== skillId) } : a
+        ),
+      }));
+      showToast('已移除挂载技能');
     },
     [showToast]
   );
@@ -1653,6 +1667,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         createAgent,
         toggleAgentCap,
         bindSkillToAgent,
+        unbindSkillFromAgent,
         updateAgentSources,
         updateAgentText,
         updateAgentShare,

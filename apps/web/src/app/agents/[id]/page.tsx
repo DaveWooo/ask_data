@@ -21,6 +21,7 @@ import {
   IconShield,
   IconThumbsDown,
   IconThumbsUp,
+  IconTrash,
   IconWand,
 } from '@/components/Icons';
 
@@ -32,6 +33,7 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
     state,
     openModal,
     toggleAgentCap,
+    unbindSkillFromAgent,
     updateAgentText,
     updateAgentShare,
     saveDoc,
@@ -154,17 +156,31 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
       {tab === 'config' && (
         <div className="stack-md">
           <div className="card stack-sm">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 className="section-title">绑定数据源</h2>
-              <button type="button" className="btn btn-sm" onClick={() => openModal({ type: 'pick_agent_datasource', data: { agentId: agent.id } })}>
-                <IconDatabase size={13} />选择数据源
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div>
+                <h2 className="section-title">数据源</h2>
+                <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>智能体可访问的数据源，可添加一个或多个</div>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => openModal({ type: 'pick_agent_datasource', data: { agentId: agent.id } })}>
+                <IconPlus size={13} />添加
               </button>
             </div>
-            <div className="row-wrap">
-              {agent.sources.length === 0 ? (
-                <span style={{ fontSize: 12, color: 'var(--warning)' }}>暂未绑定数据源（未绑定时智能体将拦截提问）</span>
-              ) : (
-                agent.sources.map((s) => {
+            {agent.sources.length === 0 ? (
+              <div
+                style={{
+                  border: '1px dashed var(--border)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '24px 16px',
+                  textAlign: 'center',
+                  fontSize: 13,
+                  color: 'var(--fg-muted)',
+                }}
+              >
+                暂未添加数据源
+              </div>
+            ) : (
+              <div className="row-wrap">
+                {agent.sources.map((s) => {
                   const ds = state.dataSources.find((d) => d.id === s || d.name === s);
                   if (state.role === 'analyst' && ds) {
                     return (
@@ -178,18 +194,18 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
                       <IconDatabase size={12} />{ds?.name || s}
                     </span>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </div>
 
           <div className="card stack-sm">
-            <h2 className="section-title">核心能力开关</h2>
+            <h2 className="section-title">能力配置</h2>
             <div className="grid-2">
               {[
-                { key: 'python' as const, label: '本地 Python 沙箱计算', desc: '归因分解、预测趋势等统计计算在隔离容器执行' },
-                { key: 'chart' as const, label: '自动图表渲染', desc: '根据指标结构自动匹配瀑布图、折线图或条形图' },
-                { key: 'clarify' as const, label: '多轮追问澄清', desc: '时间范围或维度模糊时主动向用户澄清口径' },
+                { key: 'python' as const, label: 'Python 解释器', desc: '数据变换、统计分析等 SQL 难以表达的操作' },
+                { key: 'chart' as const, label: '图表可视化', desc: '为查询结果创建可视化图表' },
+                { key: 'clarify' as const, label: '用户澄清', desc: '允许智能体向用户提问确认' },
                 { key: 'zeroRow' as const, label: '零客户明细行出域保护', desc: '公网 MVP 期强制锁定，仅向大模型传递聚合 JSON' },
               ].map((cap) => (
                 <div key={cap.key} className="callout" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -207,43 +223,123 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
           </div>
 
           <div className="card stack-sm">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 className="section-title">挂载分析技能</h2>
-              <button type="button" className="btn btn-sm" onClick={() => openModal({ type: 'pick_skills', data: { agentId: agent.id } })}>
-                <IconPlus size={13} />添加技能
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <h2 className="section-title">技能</h2>
+                <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>智能体可使用的技能，可添加一个或多个</div>
+              </div>
+              <div className="row-wrap">
+                <button type="button" className="btn btn-sm" onClick={() => openModal({ type: 'pick_skills', data: { agentId: agent.id } })}>
+                  <IconWand size={13} />从模板添加
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => openModal({ type: 'pick_skills', data: { agentId: agent.id } })}>
+                  <IconPlus size={13} />添加
+                </button>
+              </div>
             </div>
-            <div className="row-wrap">
-              {agent.skills.map((sid) => {
-                const sk = state.skills.find((x) => x.id === sid);
-                return (
-                  <Link key={sid} href="/skills" className="badge">
-                    <IconWand size={12} />{sk?.name || sid}
-                  </Link>
-                );
-              })}
-            </div>
+            {agent.skills.length === 0 ? (
+              <div
+                style={{
+                  border: '1px dashed var(--border)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '20px 16px',
+                  textAlign: 'center',
+                  fontSize: 13,
+                  color: 'var(--fg-muted)',
+                }}
+              >
+                暂未挂载技能，点击「从模板添加」或「添加」开始配置
+              </div>
+            ) : (
+              <div className="stack-sm">
+                {agent.skills.map((sid) => {
+                  const sk = state.skills.find((x) => x.id === sid);
+                  return (
+                    <div
+                      key={sid}
+                      className="callout"
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 12,
+                        background: 'var(--bg-surface)',
+                      }}
+                    >
+                      <Link
+                        href="/skills"
+                        style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none', color: 'inherit', minWidth: 0, flex: 1 }}
+                      >
+                        <span
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--primary-soft)',
+                            color: 'var(--primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <IconWand size={14} />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--fg)' }}>{sk?.name || sid}</div>
+                          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {sk?.desc || '自定义分析技能'}
+                          </div>
+                        </div>
+                      </Link>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-label={`移除技能 ${sk?.name || sid}`}
+                        title="移除该技能"
+                        onClick={() => unbindSkillFromAgent(agent.id, sid)}
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          <div className="grid-2">
-            <div className="card stack-sm">
-              <h2 className="section-title">领域知识（Domain Knowledge）</h2>
+          <div className="card stack-md">
+            <h2 className="section-title">偏好</h2>
+            <div className="stack-sm">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>领域知识</label>
+                <span className="tabular-nums" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                  {(agent.domainKnowledge || '').length}/1024
+                </span>
+              </div>
               <textarea
                 className="textarea textarea-surface"
                 rows={4}
+                maxLength={1024}
                 value={agent.domainKnowledge}
-                onChange={(e) => updateAgentText(agent.id, 'domainKnowledge', e.target.value)}
-                placeholder="补充业务术语、排除条件与枚举映射..."
+                onChange={(e) => updateAgentText(agent.id, 'domainKnowledge', e.target.value.slice(0, 1024))}
+                placeholder="简要描述公司背景、业务信息、关键术语口径..."
               />
             </div>
-            <div className="card stack-sm">
-              <h2 className="section-title">回答偏好（Preference）</h2>
+            <div className="stack-sm">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ fontSize: 13, fontWeight: 600 }}>分析偏好</label>
+                <span className="tabular-nums" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                  {(agent.preference || '').length}/1024
+                </span>
+              </div>
               <textarea
                 className="textarea textarea-surface"
                 rows={4}
+                maxLength={1024}
                 value={agent.preference}
-                onChange={(e) => updateAgentText(agent.id, 'preference', e.target.value)}
-                placeholder="定义结论风格、排序方式与异常阈值提醒..."
+                onChange={(e) => updateAgentText(agent.id, 'preference', e.target.value.slice(0, 1024))}
+                placeholder="分析思路与输出风格，例如喜欢简洁(concise)还是详尽(verbose)..."
               />
             </div>
           </div>

@@ -99,6 +99,11 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.23.0 — 7 项核心技能默认提示词升级与智能体配置页对齐 AskTable
+- **默认技能配置文件更新**（[skillEngine.ts](apps/web/src/lib/skillEngine.ts)、[seed.ts](apps/web/src/data/seed.ts)）：将用户提供的 7 项专家提示词（**归因分析、预测趋势、周期分析、异常检测、对比分析、下钻指标、编排报告**，自动去重重复粘贴的「预测趋势」）同步写入 `OFFICIAL_11_SKILL_TEMPLATES` 与 `INITIAL_STATE.skills` 默认配置，保证工作台、API 与模板弹窗一致。
+- **智能体配置页对齐 AskTable 截图**（[AskDataContext.tsx](apps/web/src/context/AskDataContext.tsx)、[/agents/[id]](apps/web/src/app/agents/%5Bid%5D/page.tsx)）：新增 `unbindSkillFromAgent()` 支持直接点击垃圾桶图标卸载已挂载技能；配置页「数据源」补充虚线空状态框（`暂未添加数据源`）；「能力配置」对齐为 `Python 解释器 / 图表可视化 / 用户澄清 / 零客户明细行出域保护`；「技能」区新增「从模板添加 / + 添加」双按钮与图标+描述+删除行卡片；「偏好」区补齐 `领域知识` 与 `分析偏好` 1024 字上限及实时字数计数。
+- **单元测试**：新增 `apps/web/src/__tests__/v23SkillsPromptsAndAgentConfig.test.ts`（2 条用例校验 7 项默认提示词一致性与无重复 ID；全仓共 **24 个 Vitest 文件 / 188 条用例**）。
+
 ### v0.22.0 — 关系数据库元数据持久化驱动（SQL Server / MySQL / PostgreSQL）与 FastAPI / Python 隔离沙箱打通
 - **关系数据库元数据持久化驱动（P0）**（[metaDbDriver.ts](apps/web/src/lib/metaDbDriver.ts)、[workbenchStore.ts](apps/web/src/lib/workbenchStore.ts)、[/api/workbench/db](apps/web/src/app/api/workbench/db/route.ts)）：扩展 `buildMetaSchemaDdl()` 支持 PostgreSQL 5 表 DDL；新增 `RelationalMetaDbAdapter` 与 `createLiveMetaDbAdapter()`，支持通过 `ASKDATA_META_DB_ENGINE`（`json` / `mssql` / `mysql` / `postgres`）切换存储后端，参数化实现 SQL Server `MERGE`、MySQL `ON DUPLICATE KEY UPDATE` 与 PostgreSQL `ON CONFLICT DO UPDATE` 幂等读写；`pg` 采用运行时可选动态导入避免无需求时增加包体积；新增 `GET/POST /api/workbench/db` 提供三方言 DDL 预览、`init_schema`、`push` 与 `pull`。
 - **FastAPI / Python 隔离沙箱打通（P1）**（[analytics.py](apps/api/askdata_api/analytics.py)、[main.py](apps/api/askdata_api/main.py)、[pythonSandboxClient.ts](apps/web/src/lib/pythonSandboxClient.ts)、[/api/analytics/run](apps/web/src/app/api/analytics/run/route.ts)、[/api/sandbox/execute](apps/web/src/app/api/sandbox/execute/route.ts)、[/canvas](apps/web/src/app/canvas/page.tsx)）：FastAPI 扩展 `/api/analytics/run` 支持接收真实 SQL 返回行（`records`/`stages`/`history`）并补齐 `funnel` 漏斗瓶颈算子；新增 `validate_sandbox_python_ast()` + `execute_sandbox_python()`（`python3 -I` 子进程隔离、禁止危险模块与动态执行函数）及 `POST /api/sandbox/execute`；Web 侧通过 `ASKDATA_API_URL` 转发至 FastAPI 真沙箱（未配置时优雅回退并标注 `engine: 'ts-fallback'`）；`/canvas` 节点检查器新增「运行 Python 沙箱」按钮，实时回显执行引擎、日志与结果表。
