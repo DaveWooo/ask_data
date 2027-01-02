@@ -40,6 +40,10 @@
 
 ### 生产部署（Web 工作台）
 
+> 本机预览已切换为 **systemd 用户服务 + standalone 生产模式 + 访问口令**：`https://crm.51wudi.com/` 未登录会跳转 `/login`，口令与加密密钥保存在 `~/.config/askdata/web.env`（600 权限）。
+
+
+
 GitHub Pages 只托管静态原型；完整 Web 工作台（SQL Server / MySQL 只读直连、文件上传、NL2SQL 与真实问数）需以 Node 服务运行：
 
 ```bash
@@ -52,7 +56,7 @@ docker compose up -d --build
 
 - **访问口令**：设置 `ASKDATA_ACCESS_PASSWORD` 后所有页面与 API 需登录（`/login`）；不设置则保持开放。会话 Cookie 为 HMAC 签名令牌（7 天，`httpOnly`，HTTPS 下 `Secure`）。
 - **状态持久化**：默认写入 `<cwd>/.askdata`（可用 `ASKDATA_DATA_DIR` 改目录，`ASKDATA_PERSIST=off` 关闭）；配置 `ASKDATA_SECRET` 后连接密码以 AES-256-GCM 加密落盘。
-- **systemd**：见 [deploy/askdata-web.service](deploy/askdata-web.service) 与 [deploy/askdata-web.env.example](deploy/askdata-web.env.example)。
+- **systemd**：仓库提供 [deploy/askdata-web.service](deploy/askdata-web.service) 与 [deploy/askdata-web.env.example](deploy/askdata-web.env.example)；本机可用 [deploy/install-user-service.sh](deploy/install-user-service.sh) 一键安装为用户服务（自动生成 `~/.config/askdata/web.env`（600）并写入 standalone 启动单元，支持 `--password` / `--secret` / `--no-auth`）。
 - **反向代理**：需保留 `Host`、透传 WebSocket（`Upgrade`）并设置 `X-Forwarded-Proto: https`，登录 Cookie 会自动标记 `Secure`。
 
 ## 本地运行与单元测试规范

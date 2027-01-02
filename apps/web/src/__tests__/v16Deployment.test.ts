@@ -64,3 +64,18 @@ describe('生产启动脚本与 standalone 静态资源', () => {
     expect(script).toContain('pnpm run build');
   });
 });
+
+describe('systemd 用户服务安装脚本', () => {
+  it('install-user-service.sh 生成 600 环境文件与 standalone 启动单元', () => {
+    const script = fs.readFileSync(path.join(root, 'deploy/install-user-service.sh'), 'utf8');
+    expect(script).toContain('ASKDATA_ACCESS_PASSWORD');
+    expect(script).toContain('ASKDATA_SECRET');
+    expect(script).toContain('chmod 600');
+    expect(script).toContain('scripts/start-prod.sh');
+    expect(script).toContain('EnvironmentFile=');
+    expect(script).toContain('systemctl --user restart ask-data.service');
+    expect(script).toContain('--no-auth');
+    const start = fs.readFileSync(path.join(root, 'scripts/start-prod.sh'), 'utf8');
+    expect(start).toContain('.npm-global/bin');
+  });
+});

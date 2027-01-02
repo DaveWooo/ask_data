@@ -3,6 +3,8 @@
 # 用法：scripts/start-prod.sh [--build]
 set -euo pipefail
 
+export PATH="$HOME/.npm-global/bin:$PATH"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WEB="$ROOT/apps/web"
 STANDALONE="$WEB/.next/standalone"
