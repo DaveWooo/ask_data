@@ -297,7 +297,65 @@ export function deleteDatasourceSafely(
   return { ok: true };
 }
 
-export function buildMetaSchemaDdl(dialect: 'mssql' | 'mysql'): string[] {
+export function buildMetaSchemaDdl(dialect: 'mssql' | 'mysql' | 'postgres'): string[] {
+  if (dialect === 'postgres') {
+    return [
+      `CREATE TABLE IF NOT EXISTS askdata_datasources (
+  id VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(200) NOT NULL,
+  engine VARCHAR(32) NOT NULL,
+  protection VARCHAR(500),
+  status VARCHAR(32) NOT NULL,
+  description VARCHAR(500),
+  updated_at VARCHAR(64) NOT NULL
+);`,
+      `CREATE TABLE IF NOT EXISTS askdata_table_meta (
+  ds_id VARCHAR(64) NOT NULL,
+  table_name VARCHAR(255) NOT NULL,
+  manual_remark VARCHAR(255),
+  db_remark VARCHAR(255),
+  ai_remark VARCHAR(255),
+  effective_remark VARCHAR(255),
+  remark_src VARCHAR(16) NOT NULL,
+  fields_json TEXT NOT NULL,
+  updated_at VARCHAR(64) NOT NULL,
+  PRIMARY KEY (ds_id, table_name)
+);`,
+      `CREATE TABLE IF NOT EXISTS askdata_metrics (
+  id VARCHAR(64) PRIMARY KEY,
+  code VARCHAR(128) NOT NULL UNIQUE,
+  name VARCHAR(200) NOT NULL,
+  domain VARCHAR(128) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  mgmt_open BOOLEAN NOT NULL DEFAULT FALSE,
+  exec_open BOOLEAN NOT NULL DEFAULT FALSE,
+  definition TEXT,
+  sqls_json TEXT NOT NULL,
+  updated_at VARCHAR(64) NOT NULL
+);`,
+      `CREATE TABLE IF NOT EXISTS askdata_collections (
+  id VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(200) NOT NULL,
+  source_table VARCHAR(255) NOT NULL,
+  source_name VARCHAR(200) NOT NULL,
+  engine VARCHAR(32) NOT NULL,
+  sync_mode VARCHAR(32) NOT NULL,
+  schedule VARCHAR(128),
+  row_count BIGINT NOT NULL DEFAULT 0,
+  last_sync_at VARCHAR(64),
+  status VARCHAR(32) NOT NULL
+);`,
+      `CREATE TABLE IF NOT EXISTS askdata_agents_skills (
+  kind VARCHAR(16) NOT NULL,
+  id VARCHAR(64) NOT NULL,
+  name VARCHAR(200) NOT NULL,
+  scope VARCHAR(32),
+  payload_json TEXT NOT NULL,
+  updated_at VARCHAR(64) NOT NULL,
+  PRIMARY KEY (kind, id)
+);`,
+    ];
+  }
   if (dialect === 'mssql') {
     return [
       `IF OBJECT_ID('dbo.askdata_datasources', 'U') IS NULL

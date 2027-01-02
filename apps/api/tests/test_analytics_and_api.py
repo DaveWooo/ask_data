@@ -52,3 +52,61 @@ def test_fastapi_endpoints_and_role_sql_stripping() -> None:
     r_attr = client.post("/api/analytics/run", json={"operator": "attribution"})
     assert r_attr.status_code == 200
     assert r_attr.json()["ok"] is True
+
+
+def test_funnel_and_custom_rows_analytics() -> None:
+    r_funnel = client.post(
+        "/api/analytics/run",
+        json={
+            "operator": "funnel",
+            "stages": [
+                {"stage": "线索", "count": 100, "avg_days": 1.0, "target_conv_pct": 100.0},
+                {"stage": "商机", "count": 30, "avg_days": 12.0, "target_conv_pct": 50.0},
+            ],
+        },
+    )
+    assert r_funnel.status_code == 200
+    data = r_funnel.json()
+    assert data["ok"] is True
+    assert data["engine"] == "fastapi-python"
+    assert data["result"]["bottleneck"]["stage"] == "商机"
+
+    r_custom = client.post(
+        "/api/analytics/run",
+        json={
+            "operator": "attribution",
+            "records": [
+                {"segment": "渠道A", "won_a": 10, "total_a": 20, "won_b": 5, "total_b": 20},
+                {"segment": "渠道B", "won_a": 5, "total_a": 20, "won_b": 5, "total_b": 20},
+            ],
+        },
+    )
+    assert r_custom.status_code == 200
+    assert r_custom.json()["result"]["rate_a_pct"] == 37.5
+    assert r_custom.json()["result"]["rate_b_pct"] == 25.0
+
+
+def test_python_sandbox_execution_and_ast_block() -> None:
+    r_blocked = client.post(
+        "/api/sandbox/execute",
+        json={"code": "import os\nprint(os.listdir('.'))", "rows": []},
+    )
+    assert r_blocked.status_code == 200
+    assert r_blocked.json()["ok"] is False
+    assert r_blocked.json()["code"] == "SANDBOX_POLICY_BLOCKED"
+
+    r_ok = client.post(
+        "/api/sandbox/execute",
+        json={
+            "code": "total = sum(r['amt'] for r in rows)\nresult = [{'metric': 'total', 'val': total}]\nsummary = f'总计 {total}'",
+            "rows": [{"seg": "A", "amt": 120}, {"seg": "B", "amt": 80}],
+            "columns": ["seg", "amt"],
+        },
+    )
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["ok"] is True
+    assert body["engine"] == "fastapi-python"
+    assert body["rows"] == [{"metric": "total", "val": 200}]
+    assert body["summary"] == "总计 200"
+

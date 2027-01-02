@@ -22,11 +22,66 @@ export default function CanvasPage() {
   const [selectedId, setSelectedId] = useState<string>(state.canvasNodes[0]?.id || '');
   const [inspTab, setInspTab] = useState<'data' | 'chart' | 'sql' | 'py' | 'log'>('data');
   const [previewRole, setPreviewRole] = useState<'analyst' | 'management'>('analyst');
+  const [runningSandbox, setRunningSandbox] = useState(false);
+  const [sandboxLogs, setSandboxLogs] = useState<Record<string, { engine: string; log: string; cols?: string[]; rows?: string[][] }>>({});
 
   const activeNode = useMemo(
     () => state.canvasNodes.find((n) => n.id === selectedId) || state.canvasNodes[0],
     [state.canvasNodes, selectedId]
   );
+
+  const handleRunSandbox = async () => {
+    if (!activeNode || runningSandbox) return;
+    setRunningSandbox(true);
+    try {
+      const rowObjects = activeNode.rows.map((r) => {
+        const obj: Record<string, unknown> = {};
+        activeNode.cols.forEach((c, i) => {
+          const raw = r[i];
+          const num = parseFloat(String(raw ?? '').replace(/[,%¥x]/g, ''));
+          obj[c] = Number.isFinite(num) && /^[-+]?[\d,.]+[%x¥]?$/.test(String(raw ?? '').trim()) ? num : raw;
+        });
+        return obj;
+      });
+      const res = await fetch('/api/sandbox/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: activeNode.py || 'summary = f"已处理 {len(rows)} 行数据"',
+          rows: rowObjects,
+          columns: activeNode.cols,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        engine?: string;
+        stdout?: string;
+        summary?: string;
+        error?: string;
+        latencyMs?: number;
+        columns?: string[];
+        rows?: Array<Record<string, unknown>>;
+      };
+      const logText = data.ok
+        ? `[${data.engine || 'sandbox'}] ${data.latencyMs ?? 0}ms\n${data.summary ? `${data.summary}\n` : ''}${data.stdout || ''}`.trim()
+        : `[${data.engine || 'sandbox'}] 执行失败：${data.error || '未知错误'}`;
+      const nextCols = Array.isArray(data.columns) && data.columns.length > 0 ? data.columns : undefined;
+      const nextRows =
+        data.ok && Array.isArray(data.rows) && nextCols
+          ? data.rows.map((row) => nextCols.map((c) => (row[c] == null ? '' : String(row[c]))))
+          : undefined;
+      setSandboxLogs((prev) => ({
+        ...prev,
+        [activeNode.id]: { engine: data.engine || 'sandbox', log: logText, cols: nextCols, rows: nextRows },
+      }));
+      setInspTab('log');
+      showToast(data.ok ? `沙箱执行完成（${data.engine} · ${data.latencyMs ?? 0}ms）` : data.error || '沙箱执行失败');
+    } catch {
+      showToast('沙箱接口暂不可用');
+    } finally {
+      setRunningSandbox(false);
+    }
+  };
 
   const cols = [0, 1, 2].map((c) => state.canvasNodes.filter((n) => n.col === c));
 
@@ -97,6 +152,16 @@ export default function CanvasPage() {
               <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{activeNode.meta}</div>
             </div>
             <div className="row-wrap">
+              {previewRole === 'analyst' && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={runningSandbox}
+                  onClick={() => void handleRunSandbox()}
+                >
+                  <IconCode size={13} />{runningSandbox ? '沙箱执行中...' : '运行 Python 沙箱'}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -151,20 +216,32 @@ export default function CanvasPage() {
             <button type="button" className={`tab-btn ${inspTab === 'log' ? 'active' : ''}`} onClick={() => setInspTab('log')}>执行日志</button>
           </div>
 
-          {inspTab === 'data' && (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>{activeNode.cols.map((c) => <th key={c} className="mono">{c}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {activeNode.rows.map((r, i) => (
-                    <tr key={i}>{r.map((cell, ci) => <td key={ci} className="tabular-nums">{cell}</td>)}</tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {inspTab === 'data' && (() => {
+            const sb = sandboxLogs[activeNode.id];
+            const colsToShow = sb?.cols && sb.rows ? sb.cols : activeNode.cols;
+            const rowsToShow = sb?.cols && sb.rows ? sb.rows : activeNode.rows;
+            return (
+              <div className="stack-sm">
+                {sb && (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                    当前展示来自 <span className="badge badge-primary">{sb.engine}</span> 沙箱运行结果（共 {rowsToShow.length} 行）
+                  </div>
+                )}
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>{colsToShow.map((c) => <th key={c} className="mono">{c}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {rowsToShow.map((r, i) => (
+                        <tr key={i}>{r.map((cell, ci) => <td key={ci} className="tabular-nums">{cell}</td>)}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {inspTab === 'chart' && <WaterfallChart />}
 
@@ -191,7 +268,7 @@ export default function CanvasPage() {
           )}
 
           {inspTab === 'log' && (
-            <pre className="code-block mono">{activeNode.log}</pre>
+            <pre className="code-block mono">{sandboxLogs[activeNode.id]?.log || activeNode.log}</pre>
           )}
         </div>
       )}

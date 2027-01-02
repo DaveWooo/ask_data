@@ -7,7 +7,12 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from .analytics import decompose_metric_change, forecast_pipeline_revenue
+from .analytics import (
+    decompose_metric_change,
+    detect_funnel_bottlenecks,
+    execute_sandbox_python,
+    forecast_pipeline_revenue,
+)
 from .security_gateway import (
     Role,
     SecurityGatewayError,
@@ -19,8 +24,8 @@ from .semantic_loader import load_semantic_repository, resolve_metric_for_questi
 
 app = FastAPI(
     title="AskData CRM ChatBI API",
-    version="0.6.0",
-    description="Zero-trust SQLGlot multi-dialect gateway, declarative semantic layer, and local sandbox.",
+    version="0.22.0",
+    description="Zero-trust SQLGlot multi-dialect gateway, declarative semantic layer, and isolated Python sandbox.",
 )
 
 
@@ -42,11 +47,21 @@ class TranspileRequest(BaseModel):
 class AnalyticsRequest(BaseModel):
     operator: str
     horizon: int = 4
+    records: list[dict[str, Any]] | None = None
+    stages: list[dict[str, Any]] | None = None
+    history: list[dict[str, Any]] | None = None
+
+
+class SandboxExecuteRequest(BaseModel):
+    code: str
+    rows: list[dict[str, Any]] | None = None
+    columns: list[str] | None = None
+    timeout_sec: float = 3.0
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "service": "askdata-api", "version": "0.6.0"}
+    return {"ok": True, "service": "askdata-api", "version": "0.22.0"}
 
 
 @app.get("/api/semantic/models")
@@ -118,7 +133,35 @@ def api_ask(body: AskRequest) -> dict[str, Any]:
 @app.post("/api/analytics/run")
 def api_analytics(body: AnalyticsRequest) -> dict[str, Any]:
     if body.operator == "attribution":
-        return {"ok": True, "operator": "attribution", "result": decompose_metric_change()}
+        return {
+            "ok": True,
+            "operator": "attribution",
+            "engine": "fastapi-python",
+            "result": decompose_metric_change(records=body.records),
+        }
+    if body.operator == "funnel":
+        return {
+            "ok": True,
+            "operator": "funnel",
+            "engine": "fastapi-python",
+            "result": detect_funnel_bottlenecks(stages=body.stages),
+        }
     if body.operator == "forecast":
-        return {"ok": True, "operator": "forecast", "result": forecast_pipeline_revenue(horizon=body.horizon)}
+        return {
+            "ok": True,
+            "operator": "forecast",
+            "engine": "fastapi-python",
+            "result": forecast_pipeline_revenue(history=body.history, horizon=body.horizon),
+        }
     raise HTTPException(status_code=400, detail={"error": "Unsupported operator"})
+
+
+@app.post("/api/sandbox/execute")
+def api_sandbox_execute(body: SandboxExecuteRequest) -> dict[str, Any]:
+    res = execute_sandbox_python(
+        code=body.code,
+        rows=body.rows,
+        columns=body.columns,
+        timeout_sec=body.timeout_sec,
+    )
+    return {**res, "engine": "fastapi-python"}
