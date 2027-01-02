@@ -53,3 +53,14 @@ describe('生产部署文件', () => {
     expect(fs.existsSync(path.join(root, 'apps/web/src/app/api/auth/login/route.ts'))).toBe(true);
   });
 });
+
+describe('生产启动脚本与 standalone 静态资源', () => {
+  it('start-prod.sh 会复制 .next/static 与 public，并在 standalone 目录启动', () => {
+    const script = fs.readFileSync(path.join(root, 'scripts/start-prod.sh'), 'utf8');
+    expect(script).toContain('cp -r "$WEB/.next/static" "$STANDALONE/.next/static"');
+    expect(script).toContain('cp -r "$WEB/public" "$STANDALONE/public"');
+    expect(script).toContain('cd "$STANDALONE"');
+    expect(script).toContain('exec node server.js');
+    expect(script).toContain('pnpm run build');
+  });
+});

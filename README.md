@@ -55,6 +55,12 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.16.1 — 生产启动脚本与 standalone 静态资源修复
+- **启动脚本 ([scripts/start-prod.sh](scripts/start-prod.sh))**：`--build`（或在无产物时自动构建）后把 `.next/static` 与 `public` 复制进 `.next/standalone`，再以 standalone 目录为 cwd 执行 `node server.js`；修复直接运行 `next start`（standalone 模式下 EADDRINUSE 与 `server.js` 路径）及静态 chunk 404 的问题。
+- **实测**：standalone 启动后首页与 `/_next/static/chunks/*` 均返回 200，Playwright 验证页面水合、SPA 导航（`/` → `/dashboard`）与用户菜单（导出/导入项目配置）全部正常。
+- **单元测试**：`v16Deployment.test.ts` 增加启动脚本断言（共 17 个测试文件、141 条用例）。
+
+
 ### v0.16.0 — 访问口令保护与生产部署（Docker / docker-compose / systemd）
 - **访问口令保护 (`auth.ts` + `src/proxy.ts` + `/api/auth/login|logout|status`)**：设置 `ASKDATA_ACCESS_PASSWORD` 后，全部页面与 API 需登录；未设置时保持开放，便于本地演示。会话 Cookie 为 HMAC 签名令牌（默认 7 天，`httpOnly` / `SameSite=Lax`，HTTPS 下自动 `Secure`），签名密钥优先 `ASKDATA_SECRET`、否则由口令派生；口令比较走 SHA-256 定长比较避免时序侧信道。
 - **登录页与登出**：新增 `/login`（独立外壳渲染，登录后回跳 `next` 参数），分析师用户菜单新增「退出登录」；Proxy 对页面跳转到登录页、对 API 返回 `401 UNAUTHORIZED`，并豁免 `_next/static`、`_next/image` 与 `favicon.ico`。
