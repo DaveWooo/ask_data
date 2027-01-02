@@ -321,6 +321,7 @@ export interface ModalPayload {
     | 'table_history'
     | 'fill_var'
     | 'add_canvas_node'
+    | 'import_project'
     | 'import_excel';
   data?: Record<string, string>;
 }

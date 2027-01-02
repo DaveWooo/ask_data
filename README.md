@@ -55,6 +55,13 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.15.0 — 项目导出与导入（对齐 AskTable 管理员项目导入）
+- **项目导出 (`projectExport.ts` + `GET /api/project/export`)**：导出数据源连接配置（含账号与密码）、训练集（问题 + 正确 SQL）、AI 字段值索引为 JSON，响应头提示「含明文密码，请按凭证文件保管」；与 AskTable 一致，不包含业务数据、对话、看板、成员与权限。
+- **项目导入 (`importProjectBundle` + `POST /api/project/import`)**：请求体即导出文件 JSON，生成**新的项目命名空间**（`project_*`）而不覆盖原项目；连接以副本登记、训练集与值索引写入带项目后缀的 dataset，问题重复或 SQL 未通过校验的条目会被跳过并逐条回报（`skipped`）。
+- **界面入口**：分析师用户菜单新增「导出项目配置」（直接下载 `askdata_project_export.json`）与「导入项目配置」弹窗（选择/粘贴 JSON 后导入并回报新增数量与跳过项）。
+- **单元测试**：新增 `v15ProjectExportImport.test.ts`（7 条）覆盖导出内容与下载、导入命名空间隔离、旧版本拒绝与跳过项回报、HTTP 路由（共 15 个测试文件、124 条用例）。
+
+
 ### v0.14.0 — 文件数据源（CSV / Excel 上传）、服务端状态持久化与密码加密
 - **CSV / TSV / Excel 上传数据源 (`fileImport.ts` + `/api/files`)**：支持 `.csv` / `.tsv` / `.txt` / `.xlsx` / `.xls`（Excel 逐个工作表解析，首行为表头），限制与 AskTable 对齐（单文件 ≤ 20MB、表 ≤ 50 列、最多 20 个工作表、行数超 20000 截断）；字段名自动去重规范化。
 - **类型推断与自动脱敏**：按采样值推断 `varchar / bigint / decimal / date / datetime / boolean`；自动识别并脱敏手机号、邮箱、联系人、身份证号、银行卡号列（原始明文不落盘），并把字段元数据（语义类型、AI 索引、脱敏、隐藏）写入 `tableMeta`；同时计算空值率、去重值数、最值与前 5 个样例值。

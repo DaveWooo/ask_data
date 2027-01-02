@@ -240,3 +240,4 @@ export function clearConnections(): void {
   getStore().connections.clear();
   persistConnections();
 }
+

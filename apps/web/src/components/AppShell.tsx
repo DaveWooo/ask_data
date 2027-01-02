@@ -18,6 +18,8 @@ import {
   IconCheck,
   IconChevronsUD,
   IconCopy,
+  IconDownload,
+  IconSave,
   IconCpu,
   IconDatabase,
   IconFolder,
@@ -39,7 +41,7 @@ import {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { state, toast, setRole, toggleTheme, resetDemo, showToast } = useAskData();
+  const { state, toast, setRole, toggleTheme, resetDemo, showToast, openModal } = useAskData();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
 
@@ -317,6 +319,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <IconUsers size={15} /><span>项目成员与变量补齐</span>
                 </button>
               </>
+            )}
+            {isAnalyst && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  window.open('/api/project/export', '_blank');
+                  setPopoverOpen(false);
+                  showToast('已开始导出项目配置（含明文密码，请按凭证文件保管）');
+                }}
+              >
+                <IconDownload /><span>导出项目配置</span>
+              </button>
+            )}
+            {isAnalyst && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => { openModal({ type: 'import_project' }); setPopoverOpen(false); }}
+              >
+                <IconSave /><span>导入项目配置</span>
+              </button>
             )}
             <button type="button" className="menu-item" onClick={() => { resetDemo(); setPopoverOpen(false); router.push('/'); }}>
               <IconRotate /><span>重置演示数据</span>

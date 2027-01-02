@@ -465,6 +465,73 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
           </>
         )}
 
+        {modal.type === 'import_project' && (
+          <>
+            {header('导入项目配置', '导入 AskTable 格式的项目导出 JSON，将生成新的项目副本与数据源连接；密码会重新加密保存')}
+            <div className="stack-sm">
+              <input
+                type="file"
+                accept=".json,application/json"
+                style={{ fontSize: 12 }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  void file.text().then((txt) => setExtraInput(txt));
+                }}
+              />
+              <textarea
+                className="textarea mono"
+                rows={6}
+                value={extraInput}
+                onChange={(e) => setExtraInput(e.target.value)}
+                placeholder='粘贴导出的项目 JSON，或选择 export_*.json 文件'
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={closeModal}>取消</button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  const text = extraInput.trim();
+                  if (!text) {
+                    showToast('请先选择或粘贴项目导出 JSON');
+                    return;
+                  }
+                  try {
+                    const res = await fetch('/api/project/import', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: text,
+                    });
+                    const json = (await res.json()) as {
+                      ok?: boolean;
+                      error?: string;
+                      newProjectId?: string;
+                      imported?: { connections?: number; trainingSamples?: number; valueIndexes?: number };
+                      skipped?: string[];
+                    };
+                    if (json.ok) {
+                      showToast(
+                        `项目已导入为副本 ${json.newProjectId}：连接 ${json.imported?.connections ?? 0} 个、训练样本 ${json.imported?.trainingSamples ?? 0} 条${
+                          json.skipped?.length ? `，跳过 ${json.skipped.length} 项` : ''
+                        }`
+                      );
+                      closeModal();
+                    } else {
+                      showToast(json.error || '项目导入失败');
+                    }
+                  } catch {
+                    showToast('无法调用项目导入接口');
+                  }
+                }}
+              >
+                导入项目
+              </button>
+            </div>
+          </>
+        )}
+
         {modal.type === 'import_excel' && (
           <>
             {header('导入 CSV 临时分析（自动 PII 脱敏）', '单文件建议不超过 10MB，手机号/邮箱/联系人自动掩码，零原始明文出域')}
