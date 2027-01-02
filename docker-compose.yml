@@ -1,0 +1,27 @@
+services:
+  askdata-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: askdata-web:latest
+    container_name: askdata-web
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    environment:
+      PORT: "8086"
+      NODE_ENV: production
+      # 公开部署务必设置访问口令；留空则不启用登录保护
+      ASKDATA_ACCESS_PASSWORD: "${ASKDATA_ACCESS_PASSWORD:-}"
+      # 设置后连接密码以 AES-256-GCM 加密落盘（至少 8 位）
+      ASKDATA_SECRET: "${ASKDATA_SECRET:-}"
+      ASKDATA_DATA_DIR: /app/.askdata
+      # 可选：接入 OpenAI-Compatible 大模型（不配置则使用本地确定性引擎）
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_CHAT_MODEL: "${LLM_CHAT_MODEL:-deepseek-chat}"
+      LLM_MAX_RETRIES: "${LLM_MAX_RETRIES:-3}"
+    volumes:
+      - askdata-data:/app/.askdata
+volumes:
+  askdata-data:

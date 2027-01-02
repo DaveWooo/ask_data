@@ -19,6 +19,7 @@ import {
   IconChevronsUD,
   IconCopy,
   IconDownload,
+  IconLock,
   IconSave,
   IconCpu,
   IconDatabase,
@@ -45,6 +46,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
 
+  // 登录页独立渲染（不含侧栏与顶部栏）
+  const isLoginPage = pathname === '/login';
+
   const isSettingsMode = pathname.startsWith('/settings');
   const isAnalyst = state.role === 'analyst';
   const missingCount = state.members.filter((m) => m.missing).length;
@@ -69,6 +73,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const meta = ROLE_META[state.role];
+
+  // 登录页不渲染应用外壳，仅显示登录表单
+  if (isLoginPage) {
+    return <div className="login-shell">{children}</div>;
+  }
 
   return (
     <div className="app-layout">
@@ -342,6 +351,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <IconSave /><span>导入项目配置</span>
               </button>
             )}
+            <button
+              type="button"
+              className="menu-item"
+              onClick={async () => {
+                setPopoverOpen(false);
+                try {
+                  await fetch('/api/auth/logout', { method: 'POST' });
+                } catch {
+                  // ignore
+                }
+                router.replace('/login');
+                router.refresh();
+              }}
+            >
+              <IconLock /><span>退出登录</span>
+            </button>
             <button type="button" className="menu-item" onClick={() => { resetDemo(); setPopoverOpen(false); router.push('/'); }}>
               <IconRotate /><span>重置演示数据</span>
             </button>

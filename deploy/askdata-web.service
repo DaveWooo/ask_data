@@ -1,0 +1,21 @@
+[Unit]
+Description=AskData CRM ChatBI Web Workbench
+After=network.target
+
+[Service]
+Type=simple
+User=askdata
+WorkingDirectory=/opt/askdata/apps/web
+Environment=NODE_ENV=production
+Environment=PORT=8086
+Environment=ASKDATA_DATA_DIR=/var/lib/askdata
+# 公开部署建议设置访问口令与加密密钥（放到 EnvironmentFile）
+EnvironmentFile=-/etc/askdata/web.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

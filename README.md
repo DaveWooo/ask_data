@@ -55,6 +55,14 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.16.0 — 访问口令保护与生产部署（Docker / docker-compose / systemd）
+- **访问口令保护 (`auth.ts` + `src/proxy.ts` + `/api/auth/login|logout|status`)**：设置 `ASKDATA_ACCESS_PASSWORD` 后，全部页面与 API 需登录；未设置时保持开放，便于本地演示。会话 Cookie 为 HMAC 签名令牌（默认 7 天，`httpOnly` / `SameSite=Lax`，HTTPS 下自动 `Secure`），签名密钥优先 `ASKDATA_SECRET`、否则由口令派生；口令比较走 SHA-256 定长比较避免时序侧信道。
+- **登录页与登出**：新增 `/login`（独立外壳渲染，登录后回跳 `next` 参数），分析师用户菜单新增「退出登录」；Proxy 对页面跳转到登录页、对 API 返回 `401 UNAUTHORIZED`，并豁免 `_next/static`、`_next/image` 与 `favicon.ico`。
+- **生产部署文件**：新增多阶段 [Dockerfile](Dockerfile)（基于 Next standalone 产物、非 root 运行、带 HEALTHCHECK）、[docker-compose.yml](docker-compose.yml)（持久化卷、口令/密钥/模型环境变量、`restart: unless-stopped`）、[deploy/askdata-web.service](deploy/askdata-web.service) 与 [deploy/askdata-web.env.example](deploy/askdata-web.env.example)，`next.config.ts` 开启 `output: 'standalone'`。
+- **受管重启验证**：用本机 `systemctl --user restart ask-data` 重启 8086 预览服务后，本地与 https://crm.51wudi.com/ 均返回 200；另起一个开启口令的实例验证了「无 Cookie 跳登录/401 → 正确口令登录成功 → 错误口令 401」完整链路。
+- **单元测试**：新增 `v16AuthPassword.test.ts`（12 条：配置、令牌签发/过期/篡改、口令比较、登录/登出/状态接口、Proxy 放行与拦截）与 `v16Deployment.test.ts`（4 条：Dockerfile、compose、systemd、proxy matcher）（共 17 个测试文件、140 条用例）。
+
+
 ### v0.15.0 — 项目导出与导入（对齐 AskTable 管理员项目导入）
 - **项目导出 (`projectExport.ts` + `GET /api/project/export`)**：导出数据源连接配置（含账号与密码）、训练集（问题 + 正确 SQL）、AI 字段值索引为 JSON，响应头提示「含明文密码，请按凭证文件保管」；与 AskTable 一致，不包含业务数据、对话、看板、成员与权限。
 - **项目导入 (`importProjectBundle` + `POST /api/project/import`)**：请求体即导出文件 JSON，生成**新的项目命名空间**（`project_*`）而不覆盖原项目；连接以副本登记、训练集与值索引写入带项目后缀的 dataset，问题重复或 SQL 未通过校验的条目会被跳过并逐条回报（`skipped`）。
