@@ -76,6 +76,13 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 
 ## 功能实现记录（Feature Changelog）
 
+### v0.17.0 — 成员角色变量参与服务端 RLS 决策（MEMBER_ROLE_VARIABLES_MISSING）
+- **服务端成员登记表 (`memberStore.ts` + `/api/members`)**：成员记录含项目角色、数据角色与**角色变量**（如 `region=[CN_EAST]`、`user_id=[u_1028]`），落盘到 `$ASKDATA_DATA_DIR/members.json`；`GET /api/members?id=` 直接解析某成员的行级过滤值，缺失时返回 `MEMBER_ROLE_VARIABLES_MISSING`。
+- **`/api/ask` 与 `/api/sql/generate` 支持 `memberId`**：提供成员 id 时以其**数据角色 + 角色变量**为准，覆盖客户端传入的 `role`；受限角色缺少必需变量（管理层 `region`、执行层 `user_id`）时直接拦截，绝不降级为全量查询。真实问数链路把解析出的取值注入 RLS（`region_code IN <值>` / `owner_user_id = <值>`）。
+- **界面接入**：欢迎页问数框新增「以成员身份提问」选择器（按成员提问时服务端权威判定权限）；「项目成员」页新增服务端变量表并可刷新；补齐变量弹窗的保存动作会同步写入服务端成员登记表。
+- **项目导出/导入扩展**：导出文件新增 `members`（含角色变量），导入时以新成员副本方式落库并回报 `imported.members`。
+- **单元测试**：新增 `v17MemberVariables.test.ts`（10 条：种子成员与缺失变量、角色映射、变量解析与多值、成员接口、`/api/ask` 与 `/api/sql/generate` 的成员权限、导出导入成员）（共 18 个测试文件、152 条用例）。
+
 ### v0.16.1 — 生产启动脚本与 standalone 静态资源修复
 - **启动脚本 ([scripts/start-prod.sh](scripts/start-prod.sh))**：`--build`（或在无产物时自动构建）后把 `.next/static` 与 `public` 复制进 `.next/standalone`，再以 standalone 目录为 cwd 执行 `node server.js`；修复直接运行 `next start`（standalone 模式下 EADDRINUSE 与 `server.js` 路径）及静态 chunk 404 的问题。
 - **实测**：standalone 启动后首页与 `/_next/static/chunks/*` 均返回 200，Playwright 验证页面水合、SPA 导航（`/` → `/dashboard`）与用户菜单（导出/导入项目配置）全部正常。

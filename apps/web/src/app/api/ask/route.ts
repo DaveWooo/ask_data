@@ -7,6 +7,7 @@ import { decomposeMetricChange, forecastPipelineRevenue } from '@/lib/analyticsE
 import { buildMetricResultTable } from '@/lib/metricResults';
 import { chatCompletion, isLlmConfigured } from '@/lib/llmClient';
 import { liveAskDto, runLiveAsk } from '@/lib/liveAsk';
+import { resolveMemberRls } from '@/lib/memberStore';
 import type { SemanticTableInfo } from '@/lib/nl2sql';
 
 interface AskRequestBody {
@@ -19,6 +20,8 @@ interface AskRequestBody {
   skill?: string | null;
   /** 可选：服务端登记的连接 id，提供时走真实只读 SQL 执行链路 */
   connectionId?: string;
+  /** 可选：服务端登记的成员 id；提供时以其数据角色与角色变量决定 RLS，覆盖客户端传入的 role */
+  memberId?: string;
   /** 可选：对话中已同步的表与字段语义（无 connectionId 时忽略） */
   tables?: SemanticTableInfo[];
 }
@@ -76,9 +79,41 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as AskRequestBody;
     const question = (body.question || '').trim();
-    const role: Role = body.role === 'execution' || body.role === 'management' ? body.role : 'analyst';
+    let role: Role = body.role === 'execution' || body.role === 'management' ? body.role : 'analyst';
     const thinkMode: ThinkMode = body.thinkMode === 'deep' ? 'deep' : 'fast';
     const skill = body.skill || null;
+    let memberName: string | undefined;
+    let memberRlsValue: string | undefined;
+
+    // 服务端权威：提供 memberId 时，以该成员的数据角色与角色变量为准；
+    // 缺少必需变量时直接以 MEMBER_ROLE_VARIABLES_MISSING 拦截，不放行全量查询。
+    if (body.memberId) {
+      const decision = resolveMemberRls(body.memberId);
+      if (!decision.ok) {
+        return NextResponse.json(
+          stripSensitiveDtoForRole(
+            {
+              blocked: true,
+              code: decision.code || 'MEMBER_ROLE_VARIABLES_MISSING',
+              latency: '0.05s',
+              summary: decision.error || '成员角色变量缺失，已阻断查询',
+              traceSteps: [
+                {
+                  name: '成员与角色变量校验',
+                  ms: '3ms',
+                  detail: `成员 ${body.memberId} 校验失败：${decision.error || decision.code}`,
+                },
+              ],
+            },
+            decision.role
+          ),
+          { status: 200 }
+        );
+      }
+      role = decision.role;
+      memberName = decision.memberName;
+      memberRlsValue = decision.rlsValue;
+    }
 
     let synonyms: Record<string, string> = {};
     let catalog = INITIAL_STATE.metrics;
@@ -139,6 +174,8 @@ export async function POST(req: Request) {
         tables: body.tables,
         thinkMode,
         skill,
+        rlsValue: memberRlsValue,
+        memberName,
       });
       if (live.ok) return NextResponse.json(liveAskDto(live, role));
       return NextResponse.json(

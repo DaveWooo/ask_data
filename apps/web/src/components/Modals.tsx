@@ -508,12 +508,12 @@ function ModalDialog({ modal }: { modal: ModalPayload }) {
                       ok?: boolean;
                       error?: string;
                       newProjectId?: string;
-                      imported?: { connections?: number; trainingSamples?: number; valueIndexes?: number };
+                      imported?: { connections?: number; trainingSamples?: number; valueIndexes?: number; members?: number };
                       skipped?: string[];
                     };
                     if (json.ok) {
                       showToast(
-                        `项目已导入为副本 ${json.newProjectId}：连接 ${json.imported?.connections ?? 0} 个、训练样本 ${json.imported?.trainingSamples ?? 0} 条${
+                        `项目已导入为副本 ${json.newProjectId}：连接 ${json.imported?.connections ?? 0} 个、训练样本 ${json.imported?.trainingSamples ?? 0} 条、成员 ${json.imported?.members ?? 0} 位${
                           json.skipped?.length ? `，跳过 ${json.skipped.length} 项` : ''
                         }`
                       );

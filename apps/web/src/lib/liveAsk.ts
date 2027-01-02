@@ -38,6 +38,10 @@ export interface LiveAskInput {
   dataset?: string;
   thinkMode?: 'fast' | 'deep';
   skill?: string | null;
+  /** 服务端解析出的行级过滤取值（来自成员角色变量），优先于按角色内置值 */
+  rlsValue?: string;
+  /** 成员标识，仅用于执行链路展示 */
+  memberName?: string;
 }
 
 export interface LiveAskSuccess {
@@ -78,13 +82,19 @@ function findRlsField(role: Role, tables: SemanticTableInfo[]): string | null {
   return null;
 }
 
-function summarize(question: string, rows: Array<Record<string, unknown>>, role: Role): string {
-  const scope =
-    role === 'execution'
-      ? '在您本人名下数据范围（RLS: user_id = u_1028）内'
-      : role === 'management'
-      ? '在华东大区权限范围（RLS: region = CN_EAST）内'
-      : '在全量调试视图下';
+function summarize(
+  question: string,
+  rows: Array<Record<string, unknown>>,
+  role: Role,
+  rls?: { field: string; op: string; value: string }
+): string {
+  const scope = rls
+    ? `在 RLS 行级范围（${rls.field} ${rls.op} ${rls.value}）内`
+    : role === 'execution'
+    ? '在您本人名下数据范围（RLS: user_id = u_1028）内'
+    : role === 'management'
+    ? '在华东大区权限范围（RLS: region = CN_EAST）内'
+    : '在全量调试视图下';
   const preview = rows
     .slice(0, 5)
     .map((r) => {
@@ -101,7 +111,11 @@ function summarize(question: string, rows: Array<Record<string, unknown>>, role:
  */
 export async function runLiveAsk(input: LiveAskInput): Promise<LiveAskResult> {
   const conn = getConnection(input.connectionId);
-  const scopeLabel = ROLE_RLS[input.role]?.label || '数据分析师 [全部数据]';
+  const baseRoleCfg = ROLE_RLS[input.role];
+  const effectiveRlsValue = input.rlsValue?.trim() || baseRoleCfg?.value;
+  const scopeLabel = baseRoleCfg
+    ? `${input.memberName ? `${input.memberName} · ` : ''}${baseRoleCfg.label.split('[')[0].trim()} [${effectiveRlsValue ?? ''}]`
+    : '数据分析师 [全部数据]';
   if (!conn) {
     return {
       ok: false,
@@ -148,7 +162,21 @@ export async function runLiveAsk(input: LiveAskInput): Promise<LiveAskResult> {
     };
   }
   const rlsCfg = ROLE_RLS[input.role];
-  const rls = rlsField && rlsCfg ? { field: rlsField, op: rlsCfg.op, value: rlsCfg.value } : undefined;
+  const rls =
+    rlsField && rlsCfg && effectiveRlsValue
+      ? { field: rlsField, op: rlsCfg.op, value: effectiveRlsValue }
+      : undefined;
+  if (rlsCfg && rlsField && !rls) {
+    return {
+      ok: false,
+      blocked: true,
+      code: 'MEMBER_ROLE_VARIABLES_MISSING',
+      summary: `成员${input.memberName ? `「${input.memberName}」` : ''}缺少角色变量，已阻断受限查询（不降级为全量查询）。`,
+      traceSteps: [
+        { name: '策略与行级过滤', ms: '3ms', detail: '行级过滤取值缺失：请在「项目成员」中补齐角色变量' },
+      ],
+    };
+  }
 
   const dialect = conn.engine === 'mssql' ? 'tsql' : 'mysql';
   let lastError = '';
@@ -273,7 +301,7 @@ export async function runLiveAsk(input: LiveAskInput): Promise<LiveAskResult> {
     }
   );
 
-  let summary = summarize(input.question, maskedRows, input.role);
+  let summary = summarize(input.question, maskedRows, input.role, rls);
   if (isLlmConfigured()) {
     const llm = await chatCompletion(
       [

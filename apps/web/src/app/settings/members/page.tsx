@@ -1,12 +1,22 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import { IconAlert, IconUsers } from '@/components/Icons';
 
 export default function MembersPage() {
-  const { state, openModal } = useAskData();
+  const { state, openModal, showToast } = useAskData();
+  const [serverMembers, setServerMembers] = useState<
+    Array<{ id: string; name: string; dataRole: string; varsLabel: string; missing: boolean; missingVars: string[] }>
+  >([]);
+
+  useEffect(() => {
+    fetch('/api/members')
+      .then((r) => r.json())
+      .then((json: { members?: typeof serverMembers }) => setServerMembers(json.members || []))
+      .catch(() => setServerMembers([]));
+  }, []);
 
   return (
     <div className="stack-lg">
@@ -75,6 +85,65 @@ export default function MembersPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="card stack-sm">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>服务端成员角色变量（真实参与 RLS 决策）</div>
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              提问时若指定成员身份，服务端会按其数据角色与角色变量注入行级过滤；变量缺失直接拦截。
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              void fetch('/api/members')
+                .then((r) => r.json())
+                .then((json: { members?: typeof serverMembers }) => setServerMembers(json.members || []))
+                .then(() => showToast('已刷新服务端成员变量'));
+            }}
+          >
+            刷新服务端成员
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>成员</th>
+                <th>数据角色</th>
+                <th>角色变量（服务端）</th>
+                <th>缺失变量</th>
+              </tr>
+            </thead>
+            <tbody>
+              {serverMembers.length === 0 ? (
+                <tr>
+                  <td colSpan={4} style={{ color: 'var(--fg-muted)' }}>
+                    暂无服务端成员数据
+                  </td>
+                </tr>
+              ) : (
+                serverMembers.map((m) => (
+                  <tr key={m.id}>
+                    <td>{m.name}</td>
+                    <td>{m.dataRole}</td>
+                    <td className="mono">{m.varsLabel || '-'}</td>
+                    <td>
+                      {m.missing ? (
+                        <span className="badge badge-warning">{m.missingVars.join('、')}</span>
+                      ) : (
+                        <span className="badge badge-success">完整</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

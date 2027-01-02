@@ -27,7 +27,7 @@ interface AskDataContextValue {
   resetDemo: () => void;
   setThinkMode: (mode: ThinkMode) => void;
   setSelectedDialect: (d: SqlDialect) => void;
-  createChat: (question: string, skill?: string | null) => Promise<string>;
+  createChat: (question: string, skill?: string | null, memberId?: string | null) => Promise<string>;
   rateChat: (chatId: string, val: 'up' | 'down', comment?: string) => void;
   saveChatToTable: (chatId: string) => string | null;
   addChatToDashboard: (chatId: string) => void;
@@ -166,7 +166,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
   const setSelectedDialect = useCallback((selectedDialect: SqlDialect) => setState((p) => ({ ...p, selectedDialect })), []);
 
   const createChat = useCallback(
-    async (question: string, skill?: string | null): Promise<string> => {
+    async (question: string, skill?: string | null, memberId?: string | null): Promise<string> => {
       const q = question.trim() || '华东大区上月商机赢单率环比变化如何？';
       const id = `c_${Date.now()}`;
       const matchedMetric = state.metrics.find((m) =>
@@ -236,6 +236,8 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
             // 指标开放权限由服务端权威判定，这里仅传标识
             metricOpen: true,
             skill: skill || null,
+            // 指定成员身份提问时，由其数据角色与角色变量决定 RLS（服务端权威）
+            ...(memberId ? { memberId } : {}),
             ...(liveConnectionId && liveTables.length > 0
               ? { connectionId: liveConnectionId, tables: liveTables }
               : {}),
@@ -1011,20 +1013,44 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
 
   const fillMemberVar = useCallback(
     (memberId: string, value: string) => {
-      const cleaned = value
+      const values = value
         .split('\n')
         .map((s) => s.trim())
-        .filter(Boolean)
-        .join(', ');
+        .filter(Boolean);
+      const target = state.members.find((m) => m.id === memberId);
+      const roleKey = target?.dataRole === '执行层' ? 'user_id' : 'region';
+      const cleaned = values.join(', ');
+
+      // 同步到服务端成员登记表，让 /api/ask 的 RLS 使用最新变量
+      void fetch('/api/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: memberId,
+          name: target?.name,
+          dataRole: target?.dataRole,
+          projRole: target?.projRole,
+          dept: target?.dept,
+          variables: { [roleKey]: values },
+        }),
+      })
+        .then((r) => r.json())
+        .then((json: { ok?: boolean; error?: string }) => {
+          if (!json.ok) showToast(json.error || '角色变量同步到服务端失败');
+        })
+        .catch(() => showToast('角色变量同步到服务端失败'));
+
       setState((prev) => ({
         ...prev,
         members: prev.members.map((m) =>
-          m.id === memberId ? { ...m, vars: `region = [${cleaned || 'CN_SOUTH'}]`, missing: false } : m
+          m.id === memberId
+            ? { ...m, vars: `${roleKey} = [${cleaned || 'CN_SOUTH'}]`, missing: false }
+            : m
         ),
       }));
       showToast('已补齐角色变量，受限查询已恢复可用');
     },
-    [showToast]
+    [showToast, state.members]
   );
 
   const createRole = useCallback(

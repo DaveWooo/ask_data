@@ -20,6 +20,7 @@ import {
   listTrainingSamples,
   listValueIndexes,
 } from '@/lib/semanticStore';
+import { listMembers, upsertMember } from '@/lib/memberStore';
 
 export interface ExportedConnection {
   id: string;
@@ -60,12 +61,21 @@ export interface ExportedProject {
     values: string[];
     builtAt: string;
   }>;
+  /** 成员与角色变量（导入后生成新成员 id，不覆盖原成员） */
+  members: Array<{
+    id: string;
+    name: string;
+    dept: string;
+    projRole: string;
+    dataRole: string;
+    variables: Record<string, string[]>;
+  }>;
   warnings: string[];
 }
 
 export const PROJECT_EXPORT_WARNINGS = [
   '导出文件包含数据源连接账号与明文密码，请按凭证文件保管，勿上传到公开仓库、工单或聊天群。',
-  '业务数据、对话、看板、成员与权限配置不在导出范围内；上传文件与值索引需另行迁移或在目标环境重建。',
+  '业务数据、对话、看板与上传文件不在导出范围内；成员以新建副本方式导入，权限按目标环境重新配置。',
 ];
 
 export function buildProjectExport(sourceProject = 'askdata'): ExportedProject {
@@ -112,6 +122,14 @@ export function buildProjectExport(sourceProject = 'askdata'): ExportedProject {
       values: v.values,
       builtAt: v.builtAt,
     })),
+    members: listMembers().map((m) => ({
+      id: m.id,
+      name: m.name,
+      dept: m.dept,
+      projRole: m.projRole,
+      dataRole: m.dataRole,
+      variables: m.variables,
+    })),
     warnings: PROJECT_EXPORT_WARNINGS,
   };
 }
@@ -121,7 +139,7 @@ export interface ImportProjectResult {
   code?: string;
   error?: string;
   newProjectId?: string;
-  imported: { connections: number; trainingSamples: number; valueIndexes: number };
+  imported: { connections: number; trainingSamples: number; valueIndexes: number; members: number };
   skipped: string[];
 }
 
@@ -136,7 +154,7 @@ export function importProjectBundle(bundle: Partial<ExportedProject>): ImportPro
       ok: false,
       code: 'UNSUPPORTED_VERSION',
       error: '仅支持 version=1 的项目导出文件',
-      imported: { connections: 0, trainingSamples: 0, valueIndexes: 0 },
+      imported: { connections: 0, trainingSamples: 0, valueIndexes: 0, members: 0 },
       skipped: [],
     };
   }
@@ -194,10 +212,27 @@ export function importProjectBundle(bundle: Partial<ExportedProject>): ImportPro
     else skipped.push(`值索引 ${v.table}.${v.column}：${res.error}`);
   }
 
+  let members = 0;
+  for (const m of Array.isArray(bundle.members) ? bundle.members : []) {
+    if (!m || !m.name) {
+      skipped.push(`成员「${m?.name || '未命名'}」缺少姓名`);
+      continue;
+    }
+    const res = upsertMember({
+      name: m.name,
+      dept: m.dept,
+      projRole: m.projRole,
+      dataRole: m.dataRole,
+      variables: m.variables,
+    });
+    if (res.ok) members++;
+    else skipped.push(`成员「${m.name}」：${res.error}`);
+  }
+
   return {
     ok: true,
     newProjectId,
-    imported: { connections, trainingSamples, valueIndexes },
+    imported: { connections, trainingSamples, valueIndexes, members },
     skipped,
   };
 }

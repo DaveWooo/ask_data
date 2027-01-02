@@ -28,6 +28,7 @@ export default function WelcomePage() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [asMember, setAsMember] = useState('');
 
   const openMetrics = useMemo(
     () => getOpenMetricsForRole(state.metrics, state.role),
@@ -52,7 +53,7 @@ export default function WelcomePage() {
     setPlusOpen(false);
     setSlashOpen(false);
     try {
-      const chatId = await createChat(q, selectedSkill);
+      const chatId = await createChat(q, selectedSkill, asMember || null);
       router.push(`/chat/${chatId}`);
     } finally {
       setSubmitting(false);
@@ -208,6 +209,22 @@ export default function WelcomePage() {
             </div>
 
             <div className="row-wrap" style={{ gap: 8, color: 'var(--fg-muted)' }}>
+              <select
+                className="select"
+                style={{ fontSize: 12, padding: '2px 8px' }}
+                value={asMember}
+                onChange={(e) => setAsMember(e.target.value)}
+                title="按指定成员身份提问：服务端会用该成员的数据角色与角色变量注入行级过滤"
+                aria-label="以成员身份提问"
+              >
+                <option value="">当前角色身份（{activeMeta.label}）</option>
+                {state.members.map((mb) => (
+                  <option key={mb.id} value={mb.id}>
+                    {mb.name} · {mb.dataRole}
+                    {mb.missing ? '（变量缺失）' : ''}
+                  </option>
+                ))}
+              </select>
               <span className="badge" style={{ gap: 5 }}>
                 {state.role === 'analyst' ? <IconSparkles size={12} /> : <IconLock size={12} />}
                 {activeMeta.varHint}

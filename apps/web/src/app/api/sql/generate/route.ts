@@ -7,6 +7,7 @@ import {
 } from '@/lib/nl2sql';
 import { executeReadOnlyDbQuery, type DbConnectorConfig } from '@/lib/dbConnector';
 import { getConnection } from '@/lib/connectionStore';
+import { resolveMemberRls } from '@/lib/memberStore';
 
 interface GenerateBody {
   question?: string;
@@ -15,6 +16,8 @@ interface GenerateBody {
   tables?: SemanticTableInfo[];
   /** 所属数据源标识（训练集 / 字段值索引用） */
   dataset?: string;
+  /** 可选：服务端登记的成员 id，提供时以其数据角色与角色变量为准 */
+  memberId?: string;
   rls?: { field: string; op: string; value: string };
   /** 可选：服务端登记的连接 id（推荐，密码不出服务端） */
   connectionId?: string;
@@ -34,7 +37,27 @@ export async function POST(req: Request) {
     }
     const dialect: SqlDialect =
       body.dialect === 'mysql' || body.dialect === 'databricks' ? body.dialect : 'tsql';
-    const role: Role = body.role === 'analyst' || body.role === 'execution' ? body.role : 'management';
+    let role: Role = body.role === 'analyst' || body.role === 'execution' ? body.role : 'management';
+    let effectiveRls = body.rls;
+
+    // 服务端权威：提供 memberId 时以成员数据角色与角色变量为准
+    if (body.memberId) {
+      const decision = resolveMemberRls(body.memberId);
+      if (!decision.ok) {
+        return NextResponse.json(
+          { ok: false, code: decision.code, error: decision.error },
+          { status: 400 }
+        );
+      }
+      role = decision.role;
+      if (decision.role === 'management' && decision.rlsValue) {
+        effectiveRls = { field: 'region_code', op: 'IN', value: decision.rlsValue };
+      } else if (decision.role === 'execution' && decision.rlsValue) {
+        effectiveRls = { field: 'owner_user_id', op: '=', value: decision.rlsValue };
+      } else {
+        effectiveRls = undefined;
+      }
+    }
     const tables = Array.isArray(body.tables) ? body.tables : [];
     if (tables.length === 0) {
       return NextResponse.json(
@@ -48,7 +71,7 @@ export async function POST(req: Request) {
       dialect,
       role,
       tables,
-      rls: body.rls,
+      rls: effectiveRls,
       lastError: body.lastError,
       lastSql: body.lastSql,
       dataset: body.dataset || body.connectionId,
