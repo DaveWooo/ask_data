@@ -2,6 +2,7 @@
 
 import React, { use, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { getOpenMetricsForRole } from '@/data/seed';
 import { useAskData } from '@/context/AskDataContext';
 import { PersonaAvatar } from '@/components/PersonaAvatar';
@@ -23,15 +24,18 @@ import {
   IconThumbsUp,
   IconTrash,
   IconWand,
+  IconClose,
 } from '@/components/Icons';
 
 type AgentTab = 'config' | 'docs' | 'metrics' | 'eval' | 'audit' | 'feedback';
 
 export default function AgentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
   const {
     state,
     openModal,
+    deleteAgent,
     toggleAgentCap,
     unbindSkillFromAgent,
     updateAgentText,
@@ -62,6 +66,8 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
   const [innerLogSearch, setInnerLogSearch] = useState('');
   const [fbFilter, setFbFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [fbType, setFbType] = useState<'all' | 'down' | 'up'>('all');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   if (!agent) {
     return (
@@ -138,9 +144,52 @@ export default function AgentDetailPage({ params }: { params: Promise<{ id: stri
               <option value="project">项目全员可用</option>
             </select>
             <span className="badge badge-primary">{agent.scopeLabel}</span>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <IconTrash size={13} />删除
+            </button>
           </div>
         </div>
       </div>
+
+      {deleteOpen && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteOpen(false)}>
+          <div className="modal-card stack-md" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>确认删除数据智能体</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteOpen(false)} disabled={deleting}>
+                <IconClose size={16} />
+              </button>
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--fg-muted)' }}>
+              确定要删除数据智能体「<strong style={{ color: 'var(--fg)' }}>{agent.name}</strong>」吗？删除后将移除其数据源、能力开关与技能挂载配置，且不可恢复。
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setDeleteOpen(false)} disabled={deleting}>取消</button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await deleteAgent(agent.id);
+                    setDeleteOpen(false);
+                    router.push('/agents');
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                <IconTrash size={14} />{deleting ? '删除中...' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 6 Tabs */}
       <div className="tab-bar">

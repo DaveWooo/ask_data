@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
+  deleteAgentById,
   deleteDatasourceSafely,
+  deleteSkillById,
   getWorkbenchState,
   mergeResyncedTableMeta,
   patchWorkbenchState,
@@ -30,8 +32,10 @@ export async function PATCH(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
-      action?: 'reset' | 'delete_datasource' | 'resync_table';
+      action?: 'reset' | 'delete_datasource' | 'delete_skill' | 'delete_agent' | 'resync_table';
       dsId?: string;
+      skillId?: string;
+      agentId?: string;
       tableName?: string;
       fields?: FieldMeta[];
       dbRemark?: string;
@@ -50,6 +54,28 @@ export async function POST(req: Request) {
       if (!res.ok) {
         const status = res.code === 'DATASOURCE_IN_USE' ? 409 : 404;
         return NextResponse.json(res, { status });
+      }
+      return NextResponse.json({ ok: true, state: getWorkbenchState() });
+    }
+
+    if (body.action === 'delete_skill') {
+      if (!body.skillId) {
+        return NextResponse.json({ ok: false, error: '缺少 skillId 参数' }, { status: 400 });
+      }
+      const res = deleteSkillById(body.skillId);
+      if (!res.ok) {
+        return NextResponse.json(res, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, unmountedAgents: res.unmountedAgents, state: getWorkbenchState() });
+    }
+
+    if (body.action === 'delete_agent') {
+      if (!body.agentId) {
+        return NextResponse.json({ ok: false, error: '缺少 agentId 参数' }, { status: 400 });
+      }
+      const res = deleteAgentById(body.agentId);
+      if (!res.ok) {
+        return NextResponse.json(res, { status: 404 });
       }
       return NextResponse.json({ ok: true, state: getWorkbenchState() });
     }

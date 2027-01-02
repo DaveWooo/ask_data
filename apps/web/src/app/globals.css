@@ -514,6 +514,16 @@ textarea {
   border-color: var(--primary-hover);
 }
 
+.btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
 .btn-ghost {
   border-color: transparent;
   background: transparent;

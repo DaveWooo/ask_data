@@ -57,6 +57,7 @@ interface AskDataContextValue {
   addCanvasNode: (kind: 'data' | 'python' | 'chart', title: string) => string;
   cloneCanvas: () => void;
   createAgent: (key: PersonaVariant | 'blank', name: string, desc: string) => string;
+  deleteAgent: (agentId: string) => Promise<boolean>;
   toggleAgentCap: (agentId: string, cap: 'python' | 'chart' | 'clarify' | 'zeroRow') => void;
   bindSkillToAgent: (agentId: string, skillId: string) => void;
   unbindSkillFromAgent: (agentId: string, skillId: string) => void;
@@ -71,6 +72,7 @@ interface AskDataContextValue {
   updateSkillPrompt: (id: string, prompt: string) => void;
   updateSkillMeta: (id: string, patch: Partial<Pick<SkillItem, 'name' | 'desc' | 'prompt' | 'scope' | 'tag'>>) => void;
   createSkill: (name: string, desc: string, scope?: SkillScope) => string;
+  deleteSkill: (skillId: string) => Promise<boolean>;
   toggleAutomation: (id: string) => void;
   createAutomation: (name: string, cron: string, kind: 'schedule' | 'monitor') => string;
   toggleFieldAiIndex: (tableName: string, idx: number) => void;
@@ -765,6 +767,53 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
       showToast('已移除挂载技能');
     },
     [showToast]
+  );
+
+  const deleteAgent = useCallback(
+    async (agentId: string): Promise<boolean> => {
+      const target = state.agents.find((a) => a.id === agentId);
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.filter((a) => a.id !== agentId),
+      }));
+      try {
+        await fetch('/api/workbench', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete_agent', agentId }),
+        });
+      } catch {
+        // local state already updated for offline/demo resilience
+      }
+      showToast(`已删除智能体「${target?.name || agentId}」`);
+      return true;
+    },
+    [state.agents, showToast]
+  );
+
+  const deleteSkill = useCallback(
+    async (skillId: string): Promise<boolean> => {
+      const target = state.skills.find((s) => s.id === skillId);
+      setState((prev) => ({
+        ...prev,
+        skills: prev.skills.filter((s) => s.id !== skillId),
+        agents: prev.agents.map((a) =>
+          a.skills.includes(skillId) ? { ...a, skills: a.skills.filter((id) => id !== skillId) } : a
+        ),
+      }));
+      try {
+        await fetch('/api/workbench', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete_skill', skillId }),
+        });
+      } catch {
+        // local state already updated for offline/demo resilience
+      }
+      showToast(`已删除技能「${target?.name || skillId}」`);
+      return true;
+    },
+    [state.skills, showToast]
   );
 
   const updateAgentSources = useCallback(
@@ -1665,6 +1714,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         addCanvasNode,
         cloneCanvas,
         createAgent,
+        deleteAgent,
         toggleAgentCap,
         bindSkillToAgent,
         unbindSkillFromAgent,
@@ -1679,6 +1729,7 @@ export function AskDataProvider({ children }: { children: React.ReactNode }) {
         updateSkillPrompt,
         updateSkillMeta,
         createSkill,
+        deleteSkill,
         toggleAutomation,
         createAutomation,
         toggleFieldAiIndex,

@@ -14,7 +14,7 @@
 
 ## 需求完成情况总览（已完成 vs 待完成）
 
-> 基于当前最新代码（`v0.22.0`：`apps/web` 共 **22 个页面**、**36 个 API Route**、**30 个核心业务模块**、**23 个 Vitest 测试文件 / 186 条用例**；`apps/api` 共 **4 个核心模块**、**3 个 pytest 测试文件 / 12 条用例**）逐项核对整理。
+> 基于当前最新代码（`v0.24.0`：`apps/web` 共 **22 个页面**、**36 个 API Route**、**30 个核心业务模块**、**25 个 Vitest 测试文件 / 191 条用例**；`apps/api` 共 **4 个核心模块**、**3 个 pytest 测试文件 / 12 条用例**）逐项核对整理。
 
 ### 一、已完成的需求
 
@@ -98,6 +98,11 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 ```
 
 ## 功能实现记录（Feature Changelog）
+
+### v0.24.0 — 技能与数据智能体删除功能（含二次确认弹窗与服务端自动解绑）
+- **服务端删除接口与级联解绑**（[workbenchStore.ts](apps/web/src/lib/workbenchStore.ts)、[/api/workbench](apps/web/src/app/api/workbench/route.ts)）：新增 `deleteSkillById()`（删除技能并自动从所有已挂载的智能体 `skills` 列表中解除挂载）与 `deleteAgentById()`；`POST /api/workbench` 扩展 `action: 'delete_skill'` 与 `action: 'delete_agent'`（含 400/404 校验与原子落盘）。
+- **前端删除与二次确认弹窗**（[AskDataContext.tsx](apps/web/src/context/AskDataContext.tsx)、[/skills](apps/web/src/app/skills/page.tsx)、[/agents](apps/web/src/app/agents/page.tsx)、[/agents/[id]](apps/web/src/app/agents/%5Bid%5D/page.tsx)、[globals.css](apps/web/src/app/globals.css)）：新增 `deleteSkill()` / `deleteAgent()` 与 `.btn-danger` 危险按钮样式；技能编辑页新增「删除技能」按钮与确认弹窗（若已被智能体挂载则高亮提示将自动解绑）；智能体列表卡片与详情页头部新增删除按钮与确认弹窗（详情页确认删除后自动返回 `/agents`）。
+- **单元测试**：新增 `apps/web/src/__tests__/v24DeleteSkillAndAgent.test.ts`（3 条用例覆盖自动解绑、删除校验与 API 状态码；全仓共 **25 个 Vitest 文件 / 191 条用例**）。
 
 ### v0.23.0 — 7 项核心技能默认提示词升级与智能体配置页对齐 AskTable
 - **默认技能配置文件更新**（[skillEngine.ts](apps/web/src/lib/skillEngine.ts)、[seed.ts](apps/web/src/data/seed.ts)）：将用户提供的 7 项专家提示词（**归因分析、预测趋势、周期分析、异常检测、对比分析、下钻指标、编排报告**，自动去重重复粘贴的「预测趋势」）同步写入 `OFFICIAL_11_SKILL_TEMPLATES` 与 `INITIAL_STATE.skills` 默认配置，保证工作台、API 与模板弹窗一致。

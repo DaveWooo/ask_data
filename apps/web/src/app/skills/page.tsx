@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import type { SkillScope } from '@/types/askdata';
-import { IconPlus, IconSave, IconSparkles, IconWand } from '@/components/Icons';
+import { IconPlus, IconSave, IconSparkles, IconTrash, IconWand, IconClose } from '@/components/Icons';
 
 interface TemplateItem {
   id: string;
@@ -23,7 +23,7 @@ function buildClonedSkillId(tplId: string, existingIds: string[]): string {
 }
 
 export default function SkillsPage() {
-  const { state, updateSkillMeta, refreshMetaState, openModal, showToast } = useAskData();
+  const { state, updateSkillMeta, deleteSkill, refreshMetaState, openModal, showToast } = useAskData();
   const [selectedId, setSelectedId] = useState<string>(state.skills[0]?.id || '');
   const active = state.skills.find((s) => s.id === selectedId) || state.skills[0];
 
@@ -35,6 +35,8 @@ export default function SkillsPage() {
   const [polishError, setPolishError] = useState<string | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const mountedAgents = useMemo(
     () => (active ? state.agents.filter((a) => a.skills.includes(active.id)) : []),
@@ -249,7 +251,14 @@ export default function SkillsPage() {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => setDeleteTargetId(active.id)}
+                >
+                  <IconTrash size={14} />删除技能
+                </button>
                 <button type="button" className="btn btn-primary" onClick={handleSave}>
                   <IconSave size={14} />保存技能配置
                 </button>
@@ -293,6 +302,56 @@ export default function SkillsPage() {
           )}
         </div>
       </div>
+
+      {deleteTargetId && (() => {
+        const target = state.skills.find((s) => s.id === deleteTargetId);
+        if (!target) return null;
+        const bound = state.agents.filter((a) => a.skills.includes(target.id)).map((a) => a.name);
+        return (
+          <div className="modal-backdrop" onClick={() => !deleting && setDeleteTargetId(null)}>
+            <div className="modal-card stack-md" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>确认删除技能</h2>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteTargetId(null)} disabled={deleting}>
+                  <IconClose size={16} />
+                </button>
+              </div>
+              <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--fg-muted)' }}>
+                确定要删除技能「<strong style={{ color: 'var(--fg)' }}>{target.name}</strong>」吗？删除后不可恢复。
+                {bound.length > 0 && (
+                  <div className="callout callout-warning" style={{ marginTop: 10, fontSize: 12 }}>
+                    该技能当前已挂载至 {bound.length} 个智能体（{bound.join('、')}），删除时将自动解除挂载。
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn" onClick={() => setDeleteTargetId(null)} disabled={deleting}>取消</button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={deleting}
+                  onClick={async () => {
+                    setDeleting(true);
+                    try {
+                      await deleteSkill(target.id);
+                      const remaining = state.skills.filter((s) => s.id !== target.id);
+                      setSelectedId(remaining[0]?.id || '');
+                      setNameDraft(null);
+                      setDescDraft(null);
+                      setPromptDraft(null);
+                      setDeleteTargetId(null);
+                    } finally {
+                      setDeleting(false);
+                    }
+                  }}
+                >
+                  <IconTrash size={14} />{deleting ? '删除中...' : '确认删除'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

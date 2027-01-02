@@ -297,6 +297,44 @@ export function deleteDatasourceSafely(
   return { ok: true };
 }
 
+export function deleteSkillById(
+  skillId: string
+): { ok: true; unmountedAgents: string[] } | { ok: false; code: 'NOT_FOUND'; error: string } {
+  const holder = getHolder();
+  const exists = holder.state.skills.some((s) => s.id === skillId);
+  if (!exists) {
+    return { ok: false, code: 'NOT_FOUND', error: '未找到指定技能' };
+  }
+  const unmountedAgents = holder.state.agents
+    .filter((a) => a.skills.includes(skillId))
+    .map((a) => a.name);
+  holder.state = {
+    ...holder.state,
+    skills: holder.state.skills.filter((s) => s.id !== skillId),
+    agents: holder.state.agents.map((a) =>
+      a.skills.includes(skillId) ? { ...a, skills: a.skills.filter((id) => id !== skillId) } : a
+    ),
+  };
+  persistWorkbench();
+  return { ok: true, unmountedAgents };
+}
+
+export function deleteAgentById(
+  agentId: string
+): { ok: true } | { ok: false; code: 'NOT_FOUND'; error: string } {
+  const holder = getHolder();
+  const exists = holder.state.agents.some((a) => a.id === agentId);
+  if (!exists) {
+    return { ok: false, code: 'NOT_FOUND', error: '未找到指定智能体' };
+  }
+  holder.state = {
+    ...holder.state,
+    agents: holder.state.agents.filter((a) => a.id !== agentId),
+  };
+  persistWorkbench();
+  return { ok: true };
+}
+
 export function buildMetaSchemaDdl(dialect: 'mssql' | 'mysql' | 'postgres'): string[] {
   if (dialect === 'postgres') {
     return [

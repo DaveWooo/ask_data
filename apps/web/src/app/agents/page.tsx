@@ -4,12 +4,19 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAskData } from '@/context/AskDataContext';
 import { PersonaAvatar } from '@/components/PersonaAvatar';
-import { IconPlus, IconSearch } from '@/components/Icons';
+import { IconPlus, IconSearch, IconTrash, IconClose } from '@/components/Icons';
 
 export default function AgentsPage() {
-  const { state, openModal } = useAskData();
+  const { state, openModal, deleteAgent } = useAskData();
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<'mine' | 'usable' | 'all'>('all');
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const deleteTarget = useMemo(
+    () => state.agents.find((a) => a.id === deleteTargetId) || null,
+    [state.agents, deleteTargetId]
+  );
 
   const filtered = useMemo(() => {
     return state.agents.filter((a) => {
@@ -22,6 +29,17 @@ export default function AgentsPage() {
       return true;
     });
   }, [state.agents, state.role, scope, search]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteAgent(deleteTarget.id);
+      setDeleteTargetId(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="stack-lg">
@@ -68,6 +86,19 @@ export default function AgentsPage() {
                     <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{ag.owner} · {ag.updated}</div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={`删除智能体 ${ag.name}`}
+                  title="删除智能体"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDeleteTargetId(ag.id);
+                  }}
+                >
+                  <IconTrash size={14} />
+                </button>
               </div>
               <p style={{ margin: 0, fontSize: 12, color: 'var(--fg-muted)', lineHeight: 1.55, minHeight: 38 }}>{ag.desc}</p>
               <div className="row-wrap" style={{ paddingTop: 6, borderTop: '1px solid var(--border-subtle)', justifyContent: 'space-between' }}>
@@ -78,6 +109,28 @@ export default function AgentsPage() {
               </div>
             </Link>
           ))}
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteTargetId(null)}>
+          <div className="modal-card stack-md" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>确认删除数据智能体</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteTargetId(null)} disabled={deleting}>
+                <IconClose size={16} />
+              </button>
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--fg-muted)' }}>
+              确定要删除数据智能体「<strong style={{ color: 'var(--fg)' }}>{deleteTarget.name}</strong>」吗？删除后将移除其数据源、能力开关与技能挂载配置，且不可恢复。
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setDeleteTargetId(null)} disabled={deleting}>取消</button>
+              <button type="button" className="btn btn-danger" onClick={() => void handleConfirmDelete()} disabled={deleting}>
+                <IconTrash size={14} />{deleting ? '删除中...' : '确认删除'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
