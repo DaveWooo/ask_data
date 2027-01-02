@@ -101,6 +101,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="sidebar-scroll">
               <div className="nav-section">
+                <button type="button" className={`nav-item ${pathname === '/settings/project' ? 'active' : ''}`} onClick={() => navGo('/settings/project')}>
+                  <span className="nav-item-left"><IconSettings /><span className="nav-item-label">项目设置</span></span>
+                </button>
                 <button type="button" className={`nav-item ${pathname.startsWith('/settings/datasources') ? 'active' : ''}`} onClick={() => navGo('/settings/datasources')}>
                   <span className="nav-item-left"><IconDatabase /><span className="nav-item-label">数据源</span></span>
                 </button>
@@ -164,8 +167,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon"
-                  title="数据治理、指标开放、角色策略与模型组"
-                  onClick={() => navGo('/settings/metrics')}
+                  title="项目设置、数据治理、指标开放与模型组"
+                  onClick={() => navGo('/settings/project')}
                 >
                   <IconSettings />
                 </button>

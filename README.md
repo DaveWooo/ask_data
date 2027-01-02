@@ -14,7 +14,7 @@
 
 ## 需求完成情况总览（已完成 vs 待完成）
 
-> 基于当前最新代码（`v0.24.0`：`apps/web` 共 **22 个页面**、**36 个 API Route**、**30 个核心业务模块**、**25 个 Vitest 测试文件 / 191 条用例**；`apps/api` 共 **4 个核心模块**、**3 个 pytest 测试文件 / 12 条用例**）逐项核对整理。
+> 基于当前最新代码（`v0.25.0`：`apps/web` 共 **23 个页面**、**37 个 API Route**、**30 个核心业务模块**、**26 个 Vitest 测试文件 / 194 条用例**；`apps/api` 共 **4 个核心模块**、**3 个 pytest 测试文件 / 12 条用例**）逐项核对整理。
 
 ### 一、已完成的需求
 
@@ -98,6 +98,11 @@ pnpm start                            # 生产模式启动（默认端口 8086�
 ```
 
 ## 功能实现记录（Feature Changelog）
+
+### v0.25.0 — 项目设置页（通用、项目发现、加入申请、成员、邀请链接与危险操作）
+- **服务端项目设置持久化与接口**（[workbenchStore.ts](apps/web/src/lib/workbenchStore.ts)、[/api/project/settings](apps/web/src/app/api/project/settings/route.ts)）：新增 `ProjectSettings` / `ProjectJoinRequest` / `ProjectInviteLink` 类型及原子落盘支持；`GET/PATCH/POST /api/project/settings` 支持项目名称修改、允许组织发现开关、邀请链接创建/撤销、加入申请审批以及须精确输入项目名称二次确认的 `delete_project`（重置工作台数据）。
+- **项目设置页面与导航入口**（[/settings/project](apps/web/src/app/settings/project/page.tsx)、[AppShell.tsx](apps/web/src/components/AppShell.tsx)、[navigation.ts](apps/web/src/lib/navigation.ts)）：对齐 AskTable 截图实现 6 大区块：**通用**（项目名称与默认模型组合）、**项目发现**、**加入申请**、**项目成员**（检索与跳转添加成员）、**邀请加入项目**（创建弹窗/复制/撤销）及 **危险操作**（红框「删除项目」+ 名称校验确认弹窗）；设置侧栏顶部与主侧栏齿轮图标均直达 `/settings/project`。
+- **单元测试**：新增 `apps/web/src/__tests__/v25ProjectSettings.test.ts`（3 条用例覆盖设置持久化、邀请链接生命周期、删除名称校验与面包屑导航；全仓共 **26 个 Vitest 文件 / 194 条用例**）。
 
 ### v0.24.0 — 技能与数据智能体删除功能（含二次确认弹窗与服务端自动解绑）
 - **服务端删除接口与级联解绑**（[workbenchStore.ts](apps/web/src/lib/workbenchStore.ts)、[/api/workbench](apps/web/src/app/api/workbench/route.ts)）：新增 `deleteSkillById()`（删除技能并自动从所有已挂载的智能体 `skills` 列表中解除挂载）与 `deleteAgentById()`；`POST /api/workbench` 扩展 `action: 'delete_skill'` 与 `action: 'delete_agent'`（含 400/404 校验与原子落盘）。

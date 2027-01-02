@@ -20,6 +20,32 @@ const COLLECTIONS_FILE = 'collections.json';
 const MAX_REMARK_LEN = 255;
 const MAX_AUDIT_LOGS = 500;
 
+export interface ProjectJoinRequest {
+  id: string;
+  userId: string;
+  name: string;
+  dept: string;
+  requestedAt: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface ProjectInviteLink {
+  id: string;
+  token: string;
+  url: string;
+  projRole: string;
+  dataRole: string;
+  status: 'active' | 'revoked';
+  createdAt: string;
+}
+
+export interface ProjectSettings {
+  name: string;
+  allowDiscovery: boolean;
+  joinRequests: ProjectJoinRequest[];
+  inviteLinks: ProjectInviteLink[];
+}
+
 export interface WorkbenchState {
   dataSources: DataSourceItem[];
   tableMeta: Record<string, TableMeta>;
@@ -30,6 +56,7 @@ export interface WorkbenchState {
   auditLogs: AuditLogItem[];
   feedbacks: FeedbackItem[];
   modelGroups?: ModelGroup[];
+  projectSettings?: ProjectSettings;
   publicShareLinks?: Record<string, boolean>;
   sharedChats?: Record<string, ChatTurn>;
 }
@@ -40,6 +67,15 @@ interface WorkbenchStoreHolder {
 }
 
 const GLOBAL_KEY = '__askdata_workbench_store__';
+
+function defaultProjectSettings(): ProjectSettings {
+  return {
+    name: 'CRM 增长分析',
+    allowDiscovery: false,
+    joinRequests: [],
+    inviteLinks: [],
+  };
+}
 
 function cloneSeedWorkbench(): WorkbenchState {
   return {
@@ -52,6 +88,7 @@ function cloneSeedWorkbench(): WorkbenchState {
     auditLogs: structuredClone(INITIAL_STATE.auditLogs),
     feedbacks: structuredClone(INITIAL_STATE.feedbacks),
     modelGroups: structuredClone(INITIAL_STATE.modelGroups),
+    projectSettings: defaultProjectSettings(),
     publicShareLinks: structuredClone(INITIAL_STATE.publicShareLinks || {}),
     sharedChats: {},
   };
@@ -82,6 +119,14 @@ function hydrateFromDisk(): WorkbenchStoreHolder {
         modelGroups: Array.isArray(wbDisk.state.modelGroups) && wbDisk.state.modelGroups.length > 0
           ? wbDisk.state.modelGroups
           : seedState.modelGroups,
+        projectSettings: wbDisk.state.projectSettings && typeof wbDisk.state.projectSettings === 'object'
+          ? {
+              name: String(wbDisk.state.projectSettings.name || 'CRM 增长分析'),
+              allowDiscovery: Boolean(wbDisk.state.projectSettings.allowDiscovery),
+              joinRequests: Array.isArray(wbDisk.state.projectSettings.joinRequests) ? wbDisk.state.projectSettings.joinRequests : [],
+              inviteLinks: Array.isArray(wbDisk.state.projectSettings.inviteLinks) ? wbDisk.state.projectSettings.inviteLinks : [],
+            }
+          : defaultProjectSettings(),
         publicShareLinks:
           wbDisk.state.publicShareLinks && typeof wbDisk.state.publicShareLinks === 'object'
             ? wbDisk.state.publicShareLinks
@@ -569,3 +614,97 @@ export function syncCollections(collectionId?: string): {
     status: 'normal',
   };
 }
+
+export function getProjectSettings(): ProjectSettings {
+  const holder = getHolder();
+  if (!holder.state.projectSettings) {
+    holder.state.projectSettings = defaultProjectSettings();
+  }
+  return structuredClone(holder.state.projectSettings);
+}
+
+export function updateProjectSettings(
+  patch: Partial<Pick<ProjectSettings, 'name' | 'allowDiscovery'>>
+): ProjectSettings {
+  const holder = getHolder();
+  const current = holder.state.projectSettings || defaultProjectSettings();
+  const next: ProjectSettings = {
+    ...current,
+    ...(typeof patch.name === 'string' && patch.name.trim() ? { name: patch.name.trim().slice(0, 64) } : {}),
+    ...(typeof patch.allowDiscovery === 'boolean' ? { allowDiscovery: patch.allowDiscovery } : {}),
+  };
+  holder.state = { ...holder.state, projectSettings: next };
+  persistWorkbench();
+  return structuredClone(next);
+}
+
+export function createProjectInviteLink(input: {
+  projRole: string;
+  dataRole: string;
+}): ProjectInviteLink {
+  const holder = getHolder();
+  const current = holder.state.projectSettings || defaultProjectSettings();
+  const token = `inv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const invite: ProjectInviteLink = {
+    id: `invlink_${Date.now()}_${current.inviteLinks.length + 1}`,
+    token,
+    url: `/login?invite=${token}`,
+    projRole: input.projRole.trim() || '成员',
+    dataRole: input.dataRole.trim() || '管理层（仅已开放指标）',
+    status: 'active',
+    createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+  };
+  holder.state = {
+    ...holder.state,
+    projectSettings: {
+      ...current,
+      inviteLinks: [invite, ...current.inviteLinks],
+    },
+  };
+  persistWorkbench();
+  return structuredClone(invite);
+}
+
+export function revokeProjectInviteLink(
+  inviteId: string
+): { ok: true } | { ok: false; code: 'NOT_FOUND'; error: string } {
+  const holder = getHolder();
+  const current = holder.state.projectSettings || defaultProjectSettings();
+  if (!current.inviteLinks.some((i) => i.id === inviteId)) {
+    return { ok: false, code: 'NOT_FOUND', error: '未找到指定邀请链接' };
+  }
+  holder.state = {
+    ...holder.state,
+    projectSettings: {
+      ...current,
+      inviteLinks: current.inviteLinks.map((i) =>
+        i.id === inviteId ? { ...i, status: 'revoked' as const } : i
+      ),
+    },
+  };
+  persistWorkbench();
+  return { ok: true };
+}
+
+export function resolveProjectJoinRequest(
+  requestId: string,
+  decision: 'approve' | 'reject'
+): { ok: true } | { ok: false; code: 'NOT_FOUND'; error: string } {
+  const holder = getHolder();
+  const current = holder.state.projectSettings || defaultProjectSettings();
+  if (!current.joinRequests.some((r) => r.id === requestId)) {
+    return { ok: false, code: 'NOT_FOUND', error: '未找到指定加入申请' };
+  }
+  holder.state = {
+    ...holder.state,
+    projectSettings: {
+      ...current,
+      joinRequests: current.joinRequests.map((r) =>
+        r.id === requestId ? { ...r, status: decision === 'approve' ? 'approved' : 'rejected' } : r
+      ),
+    },
+  };
+  persistWorkbench();
+  return { ok: true };
+}
+

@@ -28,6 +28,9 @@ export function getBreadcrumbSegments(pathname: string): BreadcrumbSegment[] {
   if (pathname === '/automations') {
     return [{ label: 'CRM 增长分析', href: '/' }, { label: '自动化' }];
   }
+  if (pathname === '/settings/project') {
+    return [{ label: '系统设置', href: '/settings/project' }, { label: '项目设置' }];
+  }
   if (pathname === '/settings/datasources') {
     return [{ label: '项目治理', href: '/settings/metrics' }, { label: '数据源' }];
   }
