@@ -38,7 +38,24 @@
   - `automationRunner.ts`：定时报告任务与异动阈值监控的真实试运行执行器（按执行身份推断 RLS 视角）。
 - **服务端接口**：`POST /api/ask`、`POST /api/transpile`、`GET/POST /api/semantic/sync`、`POST /api/analytics/run`、`POST /api/eval/run`、`POST /api/reports/export`、`POST /api/models/probe`、`POST /api/datasources/probe`、`POST /api/automations/run`、`POST /api/audit/export`、`POST /api/golden/save`。
 
-### 本地运行与单元测试规范
+### 生产部署（Web 工作台）
+
+GitHub Pages 只托管静态原型；完整 Web 工作台（SQL Server / MySQL 只读直连、文件上传、NL2SQL 与真实问数）需以 Node 服务运行：
+
+```bash
+# 1) 本地一键启动（默认 8086，自动构建并发布 standalone 静态资源）
+scripts/start-prod.sh --build
+
+# 2) Docker / docker-compose
+docker compose up -d --build
+```
+
+- **访问口令**：设置 `ASKDATA_ACCESS_PASSWORD` 后所有页面与 API 需登录（`/login`）；不设置则保持开放。会话 Cookie 为 HMAC 签名令牌（7 天，`httpOnly`，HTTPS 下 `Secure`）。
+- **状态持久化**：默认写入 `<cwd>/.askdata`（可用 `ASKDATA_DATA_DIR` 改目录，`ASKDATA_PERSIST=off` 关闭）；配置 `ASKDATA_SECRET` 后连接密码以 AES-256-GCM 加密落盘。
+- **systemd**：见 [deploy/askdata-web.service](deploy/askdata-web.service) 与 [deploy/askdata-web.env.example](deploy/askdata-web.env.example)。
+- **反向代理**：需保留 `Host`、透传 WebSocket（`Upgrade`）并设置 `X-Forwarded-Proto: https`，登录 Cookie 会自动标记 `Secure`。
+
+## 本地运行与单元测试规范
 
 > **工程门禁**：所有新增功能必须补充对应单元测试；每次代码改动提交前必须通过 `pnpm test`、`pnpm run lint` 与 `pnpm run build`。
 
